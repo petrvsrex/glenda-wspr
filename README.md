@@ -7,6 +7,11 @@ has no third-party Go dependencies and does not use CGO. The code is kept
 independent of audio devices so that the protocol and file format can be used
 on macOS, Linux, FreeBSD, NetBSD and Plan 9/9front.
 
+Message-specific packing is separated from the common 50-bit FEC,
+interleaving and synchronisation pipeline. This provides a clear place to add
+WSPR Type 2 and Type 3 packing without changing the shared symbol encoder;
+those message types are not implemented yet.
+
 ## Status
 
 - [x] Type 1 callsign / locator / power packing
