@@ -36,3 +36,26 @@ this port was `b4f9a4` (the tree identifies the WSJT-X 2.7.0 source line).
 
 The upstream file identifies its license as GNU GPL version 3, with the option
 to use a later version. This port is distributed under GPL-3.0-or-later.
+
+## Stage 2: candidate acquisition
+
+`FindCandidates` implements the first candidate-selection pass from `wsprd.c`:
+
+1. Scan normalized spectral bins 1 through 409 for strict local maxima.
+2. Retain at most 200 acquired entries, matching the upstream candidate-array
+   capacity. With `MoreCandidates`, append every third bin whose normalized
+   power exceeds the upstream -8 dB in-band threshold, until that capacity is
+   reached. This deliberately does not remove duplicate bins; upstream removes
+   duplicate signal estimates after timing/frequency synchronization.
+3. Filter candidates by frequency offset from the 1500 Hz channel centre.
+4. Calculate reported WSPR-2 SNR as `10*log10(relative_power) - 26.3` dB,
+   sort from highest to lowest SNR, and apply the caller's output limit.
+
+`DefaultCandidateOptions` uses the ordinary wsprd +/-110 Hz range;
+`WidebandCandidateOptions` uses the +/-150 Hz range corresponding to `wsprd -w`.
+The candidate output limit may be set from 1 to 200. It is an output cap after
+frequency filtering and SNR sorting; the internal acquisition pool remains
+limited to 200 as in the upstream implementation.
+
+This stage only finds and ranks spectral peaks. A peak is not yet a WSPR
+message. Timing, frequency and drift synchronization are the next stage.
