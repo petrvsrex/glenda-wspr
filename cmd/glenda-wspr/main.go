@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/petrvsrex/glenda-wspr/internal/dsp"
 	"github.com/petrvsrex/glenda-wspr/internal/wav"
 	"github.com/petrvsrex/glenda-wspr/internal/wspr"
 )
@@ -33,6 +34,8 @@ func main() {
 	switch os.Args[1] {
 	case "encode":
 		err = runEncode(os.Args[2:])
+	case "decode":
+		err = runDecode(os.Args[2:])
 	case "version", "-version", "--version":
 		fmt.Println("glenda-wspr", version)
 		return
@@ -56,14 +59,135 @@ func usage(w io.Writer) {
 
 Usage:
   glenda-wspr encode -call CALL -power DBM [-type auto|1|2|3] [-grid GRID] [-output FILE]
+  glenda-wspr decode -input FILE [-tone HZ] [-offset SECONDS]
   glenda-wspr version
 
 Commands:
   encode    Encode a WSPR Type 1, Type 2 or Type 3 message to a mono PCM WAV file
+  decode    Demodulate a symbol-aligned WSPR WAV file (initial decoder stage)
   version   Print version information
 
-Use "glenda-wspr encode -help" for encode options.
+Use "glenda-wspr encode -help" or "glenda-wspr decode -help" for command options.
 `, version)
+}
+
+// runDecode performs the initial receive-chain stage: it reads a supported WAV
+// file, extracts one aligned WSPR transmission and makes hard decisions for
+// the four FSK tones. Payload/FEC decoding and automatic signal acquisition
+// are intentionally not part of this first decoder milestone.
+func runDecode(args []string) error {
+	fs := flag.NewFlagSet("decode", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	input := fs.String("input", "", "input WAV file (mono PCM16, 12000 Hz)")
+	tone := fs.Float64("tone", defaultCenterToneHz, "centre audio frequency in Hz (default 1500)")
+	offset := fs.Float64("offset", 0, "seconds from start of WAV to first WSPR symbol (default 0)")
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), `Usage:
+  glenda-wspr decode -input FILE [-tone HZ] [-offset SECONDS]
+
+Options:
+`)
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("unexpected positional arguments; see -help")
+	}
+	if strings.TrimSpace(*input) == "" {
+		return errors.New("-input is required; see -help")
+	}
+	result, err := decodeWAV(*input, *tone, *offset)
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("WAV:                 %s\n", *input)
+	fmt.Printf("Sample rate:         %d Hz\n", result.SampleRate)
+	fmt.Printf("First symbol sample: %d (offset %.3f seconds)\n", result.StartSample, *offset)
+	fmt.Printf("Centre frequency:    %.3f Hz\n", *tone)
+	fmt.Printf("Demodulated symbols: %d\n", len(result.Symbols))
+	fmt.Printf("Sync-bit matches:    %d/%d\n", result.SyncMatches, wspr.SymbolCount)
+	fmt.Printf("Mean tone confidence: %.4f\n", result.MeanConfidence)
+	fmt.Printf("Channel symbols:     %s\n", formatSymbols(result.Symbols))
+	fmt.Println("Message decoding:    not implemented yet (FEC/payload decoding is the next stage)")
+	fmt.Println("Note: input must be symbol-aligned; automatic timing/frequency search is not implemented yet.")
+	return nil
+}
+
+type decodeResult struct {
+	SampleRate     uint32
+	StartSample    int
+	Symbols        []byte
+	SyncMatches    int
+	MeanConfidence float64
+}
+
+func decodeWAV(filename string, centerHz, offsetSeconds float64) (decodeResult, error) {
+	if math.IsNaN(centerHz) || math.IsInf(centerHz, 0) {
+		return decodeResult{}, errors.New("-tone must be a finite frequency")
+	}
+	if math.IsNaN(offsetSeconds) || math.IsInf(offsetSeconds, 0) || offsetSeconds < 0 {
+		return decodeResult{}, errors.New("-offset must be a finite, non-negative number of seconds")
+	}
+	file, err := os.Open(filename)
+	if err != nil {
+		return decodeResult{}, fmt.Errorf("open %q: %w", filename, err)
+	}
+	inputSampleRate, samples, readErr := wav.ReadPCM16(file)
+	closeErr := file.Close()
+	if readErr != nil {
+		return decodeResult{}, readErr
+	}
+	if closeErr != nil {
+		return decodeResult{}, fmt.Errorf("close %q: %w", filename, closeErr)
+	}
+	if inputSampleRate != sampleRate {
+		return decodeResult{}, fmt.Errorf("unsupported WAV sample rate %d Hz: decoder currently requires %d Hz", inputSampleRate, sampleRate)
+	}
+	startFloat := offsetSeconds * float64(inputSampleRate)
+	if startFloat > float64(math.MaxInt) {
+		return decodeResult{}, errors.New("-offset is too large")
+	}
+	startSample := int(math.Round(startFloat))
+	needed := wspr.SymbolCount * samplesPerSymbol
+	if startSample > len(samples) || len(samples)-startSample < needed {
+		return decodeResult{}, fmt.Errorf("WAV does not contain a complete %d-symbol WSPR transmission at offset %.3f seconds", wspr.SymbolCount, offsetSeconds)
+	}
+	window := samples[startSample : startSample+needed]
+	symbols, confidence, err := dsp.Demodulate4FSK(window, int(inputSampleRate), samplesPerSymbol, centerHz)
+	if err != nil {
+		return decodeResult{}, fmt.Errorf("demodulate WSPR symbols: %w", err)
+	}
+	syncMatches, err := wspr.SyncBitMatches(symbols)
+	if err != nil {
+		return decodeResult{}, err
+	}
+	meanConfidence := 0.0
+	for _, value := range confidence {
+		meanConfidence += value
+	}
+	meanConfidence /= float64(len(confidence))
+	return decodeResult{
+		SampleRate:     inputSampleRate,
+		StartSample:    startSample,
+		Symbols:        symbols,
+		SyncMatches:    syncMatches,
+		MeanConfidence: meanConfidence,
+	}, nil
+}
+
+func formatSymbols(symbols []byte) string {
+	var b strings.Builder
+	b.Grow(len(symbols))
+	for _, symbol := range symbols {
+		b.WriteByte('0' + symbol)
+	}
+	return b.String()
 }
 
 func runEncode(args []string) error {

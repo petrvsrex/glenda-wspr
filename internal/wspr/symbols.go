@@ -1,5 +1,7 @@
 package wspr
 
+import "fmt"
+
 // syncVector is the WSPR synchronisation sequence. Each entry is the LSB of
 // the corresponding 2-bit channel symbol; the encoded data bit is the MSB.
 var syncVector = [SymbolCount]byte{
@@ -24,4 +26,23 @@ func addSyncSymbols(interleaved []byte) []byte {
 		symbols[i] = syncVector[i] | (interleaved[i] << 1)
 	}
 	return symbols
+}
+
+// SyncBitMatches returns the number of channel symbols whose least
+// significant bit matches the WSPR synchronisation sequence. It is useful
+// for assessing symbol alignment before message/FEC decoding.
+func SyncBitMatches(symbols []byte) (int, error) {
+	if len(symbols) != SymbolCount {
+		return 0, fmt.Errorf("got %d channel symbols, want %d", len(symbols), SymbolCount)
+	}
+	matches := 0
+	for i, symbol := range symbols {
+		if symbol > 3 {
+			return 0, fmt.Errorf("channel symbol %d has invalid value %d", i, symbol)
+		}
+		if symbol&1 == syncVector[i] {
+			matches++
+		}
+	}
+	return matches, nil
 }

@@ -1,6 +1,6 @@
 # glenda-wspr
 
-A small, terminal-first WSPR encoder written in pure Go.
+A small, terminal-first WSPR encoder and experimental receive-chain prototype written in pure Go.
 
 The encoder supports WSPR message Types 1, 2 and 3 and writes mono PCM WAV
 files. It has no third-party Go dependencies and does not use CGO. The code is
@@ -19,7 +19,12 @@ interleaving, synchronisation and 4-FSK modulation pipeline.
 - [x] WSPR bit interleaving and synchronisation sequence
 - [x] Continuous-phase 4-FSK modulation
 - [x] Mono signed PCM16 WAV output
-- [ ] WAV input and WSPR decoder
+- [x] RIFF/WAVE PCM16 mono reader (initial supported subset)
+- [x] Symbol-synchronous 4-FSK hard-decision demodulation
+- [x] WSPR synchronisation-bit match score
+- [ ] Automatic signal timing and frequency acquisition
+- [ ] Soft-decision demodulation and Fano/FEC message decoding
+- [ ] Type 1/2/3 message unpacking on receive
 - [ ] Live audio, CAT and PTT
 
 This is an early development version. Validate generated WAV files with
@@ -69,6 +74,27 @@ Generate a Type 3 transmission with a six-character locator:
 ```sh
 ./glenda-wspr encode -call PJ4/K1ABC -grid FK52UD -power 37 -output type3.wav
 ```
+
+Run the initial symbol-demodulation stage on an aligned WAV file:
+
+```sh
+./glenda-wspr decode -input beacon.wav
+```
+
+For a WAV with leading silence, specify the first WSPR symbol's offset in
+seconds. The centre audio frequency can also be overridden:
+
+```sh
+./glenda-wspr decode -input recording.wav -offset 2.0 -tone 1500
+```
+
+The current `decode` command is deliberately an early receive-chain stage,
+not a complete WSPR message decoder. It currently requires mono PCM16 WAV at
+12,000 samples/second, an exact 162-symbol window, known centre audio
+frequency, and symbol alignment. It reports the 162 hard decisions and how
+many synchronisation bits match. It does not yet search for signal timing or
+frequency, decode FEC, or recover callsigns/locators/power. A clean WAV emitted
+by `glenda-wspr encode` is the intended first test input.
 
 Use `-type 1`, `-type 2` or `-type 3` to select a format explicitly. The
 default `-type auto` chooses Type 3 for a six-character locator, Type 2 for a
@@ -130,12 +156,20 @@ On macOS with WSJT-X installed, run the offline end-to-end matrix. It asks
 ./scripts/test-encoder-wsprd.sh
 ```
 
-The script defaults to `/Applications/wsjtx.app/Contents/MacOS/wsprd`; set
-`WSPR_DECODER=/path/to/wsprd` if it is installed elsewhere. The default WSPR
-dial frequency is 14.0956 MHz; override it with `WSPR_DIAL_MHZ` if needed.
+Run the first receive-chain smoke test (generates a local WAV and checks that
+all 162 symbols are demodulated with a full synchronisation match):
+
+```sh
+./scripts/test-decoder-symbols.sh
+```
+
+`test-encoder-wsprd.sh` defaults to `/Applications/wsjtx.app/Contents/MacOS/wsprd`;
+set `WSPR_DECODER=/path/to/wsprd` if it is installed elsewhere. The default
+WSPR dial frequency is 14.0956 MHz; override it with `WSPR_DIAL_MHZ` if needed.
 These tests do not transmit RF. For Type 3, a decoder without a previously
 learned callsign hash may show an unknown-call placeholder; the test checks
-the decoded six-character locator and power instead.
+the decoded six-character locator and power instead. The separate
+`test-decoder-symbols.sh` does not require WSJT-X.
 
 Type 1 callsign validation checks the six-character WSPR field layout. Type 2
 accepts supported compound-call forms only; it does not check whether a
@@ -150,7 +184,7 @@ callsign has been issued by a licensing authority.
 
 ## Scope and safety
 
-This program only creates an audio file. It does not key a transmitter or
-check band plans, station privileges, RF output power, duty cycle, or local
-operating rules. Review the WAV file and your station configuration before
-using it on air.
+The encoder creates audio files and the experimental decoder analyzes WAV
+files. The program does not key a transmitter or check band plans, station
+privileges, RF output power, duty cycle, or local operating rules. Review the
+WAV file and your station configuration before using it on air.

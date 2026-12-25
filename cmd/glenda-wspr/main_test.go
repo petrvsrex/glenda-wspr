@@ -2,7 +2,12 @@ package main
 
 import (
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
+
+	"github.com/petrvsrex/glenda-wspr/internal/wav"
+	"github.com/petrvsrex/glenda-wspr/internal/wspr"
 )
 
 func TestWSPRtoneFrequencies(t *testing.T) {
@@ -53,5 +58,91 @@ func TestSelectMessageType(t *testing.T) {
 	}
 	if _, err := selectMessageType("4", "K1ABC", "FN42"); err == nil {
 		t.Error("selectMessageType accepted unsupported type 4")
+	}
+}
+
+func TestDecodeWAVAlignedEncoderOutput(t *testing.T) {
+	const offsetSamples = 2 * sampleRate
+	wantSymbols, err := wspr.EncodeType1("PD2K", "JO21", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := modulate(wantSymbols, defaultCenterToneHz, defaultAmplitude)
+	samples := make([]int16, offsetSamples+len(payload))
+	copy(samples[offsetSamples:], payload)
+
+	filename := filepath.Join(t.TempDir(), "aligned.wav")
+	file, err := os.Create(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wav.WritePCM16(file, sampleRate, samples); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := decodeWAV(filename, defaultCenterToneHz, 2.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SampleRate != sampleRate {
+		t.Errorf("sample rate = %d, want %d", got.SampleRate, sampleRate)
+	}
+	if got.StartSample != offsetSamples {
+		t.Errorf("start sample = %d, want %d", got.StartSample, offsetSamples)
+	}
+	if got.SyncMatches != wspr.SymbolCount {
+		t.Errorf("sync matches = %d, want %d", got.SyncMatches, wspr.SymbolCount)
+	}
+	if len(got.Symbols) != len(wantSymbols) {
+		t.Fatalf("got %d symbols, want %d", len(got.Symbols), len(wantSymbols))
+	}
+	for i := range wantSymbols {
+		if got.Symbols[i] != wantSymbols[i] {
+			t.Errorf("symbol %d = %d, want %d", i, got.Symbols[i], wantSymbols[i])
+		}
+	}
+	if got.MeanConfidence < 0.90 {
+		t.Errorf("mean confidence = %.4f, want >= 0.90", got.MeanConfidence)
+	}
+}
+
+func TestDecodeWAVRejectsNonWSPRRate(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "wrong-rate.wav")
+	file, err := os.Create(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wav.WritePCM16(file, 44100, make([]int16, wspr.SymbolCount*samplesPerSymbol)); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeWAV(filename, defaultCenterToneHz, 0); err == nil {
+		t.Fatal("expected unsupported sample-rate error")
+	}
+}
+
+func TestDecodeWAVRejectsIncompleteTransmission(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "short.wav")
+	file, err := os.Create(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := make([]int16, wspr.SymbolCount*samplesPerSymbol-1)
+	if err := wav.WritePCM16(file, sampleRate, short); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeWAV(filename, defaultCenterToneHz, 0); err == nil {
+		t.Fatal("expected incomplete-transmission error")
 	}
 }
