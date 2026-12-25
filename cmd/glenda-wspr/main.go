@@ -13,12 +13,13 @@ import (
 )
 
 const (
-	version           = "0.1.0-dev"
-	sampleRate        = 12000
-	samplesPerSymbol  = 8192
-	baseAudioToneHz   = 1500.0
-	defaultAmplitude  = 0.75
-	secondsPerMessage = float64(wspr.SymbolCount*samplesPerSymbol) / sampleRate
+	version             = "0.1.0-dev"
+	sampleRate          = 12000
+	samplesPerSymbol    = 8192
+	toneSpacingHz       = float64(sampleRate) / float64(samplesPerSymbol)
+	defaultCenterToneHz = 1500.0
+	defaultAmplitude    = 0.75
+	secondsPerMessage   = float64(wspr.SymbolCount*samplesPerSymbol) / sampleRate
 )
 
 func main() {
@@ -72,7 +73,7 @@ func runEncode(args []string) error {
 	locator := fs.String("grid", "", "four-character Maidenhead locator")
 	power := fs.Int("power", -1, "transmit power in dBm (0..60)")
 	output := fs.String("output", "wspr.wav", "output WAV file; use - for standard output")
-	tone := fs.Float64("tone", baseAudioToneHz, "lowest audio tone in Hz")
+	tone := fs.Float64("tone", defaultCenterToneHz, "centre audio frequency in Hz (default 1500)")
 	amplitude := fs.Float64("amplitude", defaultAmplitude, "audio amplitude from 0.0 to 1.0")
 
 	fs.Usage = func() {
@@ -95,8 +96,13 @@ Options:
 	if *callsign == "" || *locator == "" || *power < 0 {
 		return errors.New("-call, -grid, and -power are required; see -help")
 	}
-	if math.IsNaN(*tone) || math.IsInf(*tone, 0) || *tone <= 0 || *tone >= float64(sampleRate)/2 {
-		return fmt.Errorf("-tone must be greater than 0 and below %d Hz", sampleRate/2)
+	if math.IsNaN(*tone) || math.IsInf(*tone, 0) {
+		return errors.New("-tone must be a finite frequency")
+	}
+	lowestTone := *tone - 1.5*toneSpacingHz
+	highestTone := *tone + 1.5*toneSpacingHz
+	if lowestTone <= 0 || highestTone >= float64(sampleRate)/2 {
+		return fmt.Errorf("-tone must keep all four WSPR tones between 0 and %d Hz", sampleRate/2)
 	}
 	if math.IsNaN(*amplitude) || math.IsInf(*amplitude, 0) || *amplitude <= 0 || *amplitude > 1 {
 		return errors.New("-amplitude must be greater than 0 and at most 1")
@@ -144,13 +150,14 @@ Options:
 		fmt.Printf("  Locator:   %s\n", *locator)
 		fmt.Printf("  Power:     %d dBm (encoded as %d dBm)\n", *power, effectivePower)
 		fmt.Printf("  Symbols:   %d\n", len(symbols))
-		fmt.Printf("  Audio:     mono PCM16, %d Hz, %.0f Hz lowest tone\n", sampleRate, *tone)
+		fmt.Printf("  Audio:     mono PCM16, %d Hz, %.3f Hz centre frequency\n", sampleRate, *tone)
+		fmt.Printf("  Tones:     %.3f - %.3f Hz\n", lowestTone, highestTone)
 		fmt.Printf("  Duration:  %.3f seconds\n", secondsPerMessage)
 	}
 	return nil
 }
 
-func modulate(symbols []byte, lowestToneHz, amplitude float64) []int16 {
+func modulate(symbols []byte, centerToneHz, amplitude float64) []int16 {
 	samples := make([]int16, len(symbols)*samplesPerSymbol)
 	phase := 0.0
 	const twoPi = 2 * math.Pi
@@ -158,7 +165,7 @@ func modulate(symbols []byte, lowestToneHz, amplitude float64) []int16 {
 	dst := 0
 
 	for _, symbol := range symbols {
-		frequency := lowestToneHz + float64(symbol)*(float64(sampleRate)/samplesPerSymbol)
+		frequency := toneFrequency(centerToneHz, symbol)
 		phaseStep := twoPi * frequency / sampleRate
 		for i := 0; i < samplesPerSymbol; i++ {
 			value := math.Sin(phase) * amplitudeScale
@@ -171,4 +178,11 @@ func modulate(symbols []byte, lowestToneHz, amplitude float64) []int16 {
 		}
 	}
 	return samples
+}
+
+// toneFrequency returns the audio frequency for one of the four WSPR symbols.
+// The supplied frequency is the centre of the four-tone set, not the lowest
+// tone. WSPR tone spacing is sampleRate/samplesPerSymbol.
+func toneFrequency(centerToneHz float64, symbol byte) float64 {
+	return centerToneHz + (float64(symbol)-1.5)*toneSpacingHz
 }

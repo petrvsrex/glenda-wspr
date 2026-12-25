@@ -55,6 +55,92 @@ func TestPowerCorrection(t *testing.T) {
 	}
 }
 
+func TestNormalizeCallsign(t *testing.T) {
+	valid := []struct {
+		input string
+		want  string
+	}{
+		{"PD2K", "PD2K  "},
+		{"K1ABC", " K1ABC"},
+		{"DL1ABC", "DL1ABC"},
+		{"G4XYZ", " G4XYZ"},
+		{"W1AW", " W1AW "},
+		{"3D2CR", "3D2CR "},
+		{"AA1ABC", "AA1ABC"},
+		{"A1B", " A1B  "},
+		{"pd2k", "PD2K  "},
+	}
+
+	for _, tc := range valid {
+		got, err := normalizeCallsign(tc.input)
+		if err != nil {
+			t.Errorf("normalizeCallsign(%q) unexpectedly failed: %v", tc.input, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("normalizeCallsign(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+
+	invalid := []string{
+		"", "K1", "AB1", "K1ABCD", "K1ABC/P", "K1A2",
+		"K1 A", "KAAABC", "AA1A2", "AA1A B", "AA1ABCX",
+	}
+	for _, input := range invalid {
+		if _, err := normalizeCallsign(input); err == nil {
+			t.Errorf("normalizeCallsign(%q) unexpectedly succeeded", input)
+		}
+	}
+}
+
+func TestNormalizeLocator(t *testing.T) {
+	valid := []string{"JO21", "FN42", "AA00", "RR99", "jo21"}
+	for _, input := range valid {
+		if _, err := normalizeLocator(input); err != nil {
+			t.Errorf("normalizeLocator(%q) unexpectedly failed: %v", input, err)
+		}
+	}
+
+	invalid := []string{
+		"", "JO2", "JO210", "SS00", "AA0A", "A000", "AA0000", "S000",
+	}
+	for _, input := range invalid {
+		if _, err := normalizeLocator(input); err == nil {
+			t.Errorf("normalizeLocator(%q) unexpectedly succeeded", input)
+		}
+	}
+}
+
+func TestEffectivePowerAllValues(t *testing.T) {
+	want := []int{
+		0, 0, 3, 3, 3, 7, 7, 7, 7, 10,
+		10, 10, 13, 13, 13, 17, 17, 17, 17, 20,
+		20, 20, 23, 23, 23, 27, 27, 27, 27, 30,
+		30, 30, 33, 33, 33, 37, 37, 37, 37, 40,
+		40, 40, 43, 43, 43, 47, 47, 47, 47, 50,
+		50, 50, 53, 53, 53, 57, 57, 57, 57, 60,
+		60,
+	}
+
+	for input, expected := range want {
+		got, err := EffectivePower(input)
+		if err != nil {
+			t.Fatalf("EffectivePower(%d): %v", input, err)
+		}
+		if got != expected {
+			t.Errorf("EffectivePower(%d) = %d, want %d", input, got, expected)
+		}
+	}
+}
+
+func TestEffectivePowerRejectsOutOfRange(t *testing.T) {
+	for _, input := range []int{-1, 61} {
+		if _, err := EffectivePower(input); err == nil {
+			t.Errorf("EffectivePower(%d): expected out-of-range error", input)
+		}
+	}
+}
+
 func TestInvalidInput(t *testing.T) {
 	cases := []struct {
 		call, grid string

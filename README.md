@@ -61,18 +61,18 @@ Write the WAV stream to standard output (diagnostics remain on standard error):
 
 Options:
 
-- `-call`: standard callsign representable by a Type 1 message
-- `-grid`: four-character Maidenhead locator, for example `JO22`
-- `-power`: integer transmit power from 0 through 60 dBm
+- `-call`: standard callsign representable by a Type 1 message; compound callsigns (for example `K1ABC/P`) are not supported yet
+- `-grid`: four-character Maidenhead locator (`AA00` through `RR99`), for example `JO22`
+- `-power`: integer transmit power from 0 through 60 dBm; values are mapped to a representable WSPR power level
 - `-output`: WAV filename, or `-` for standard output
-- `-tone`: lowest audio tone in Hz; default `1500`
+- `-tone`: centre audio frequency in Hz; default `1500`
 - `-amplitude`: PCM amplitude from greater than zero to `1.0`; default `0.75`
 
 The output is mono, signed 16-bit PCM at 12,000 samples/second. It contains
 162 symbols, each 8,192 samples long, for a total duration of 110.592 seconds.
 The four tones are spaced by 12,000/8,192 Hz (about 1.46484 Hz). The default
-lowest tone is 1500 Hz; the other tones are one, two and three tone spacings
-above it.
+centre frequency is 1500 Hz; the four tones are placed symmetrically around it
+at 1497.803, 1499.268, 1500.732 and 1502.197 Hz.
 
 The `-power` value is mapped to a representable WSPR power level by the
 protocol correction table. The program prints both the requested and encoded
@@ -90,3 +90,32 @@ This program only creates an audio file. It does not key a transmitter or
 check band plans, station privileges, RF output power, duty cycle, or local
 operating rules. Review the WAV file and your station configuration before
 using it on air.
+
+## Encoder tests
+
+Run the built-in tests, including the complete 162-symbol Type 1 reference
+vector:
+
+```sh
+go test ./...
+go test ./internal/wspr -run '^TestEncodeType1KnownVector$' -count=1 -v
+```
+
+On macOS with WSJT-X installed, run the offline end-to-end test matrix:
+
+```sh
+./scripts/test-encoder-wsprd.sh
+```
+
+The script uses WSJT-X's `wsprd` executable to decode several generated WAV
+files. It defaults to `/Applications/wsjtx.app/Contents/MacOS/wsprd`; set
+`WSPR_DECODER=/path/to/wsprd` if it is installed elsewhere. The default WSPR
+dial frequency is 14.0956 MHz; override it with `WSPR_DIAL_MHZ` if needed.
+These tests do not transmit RF.
+
+
+Type 1 callsign validation checks the six-character WSPR field layout: the
+third position must be a digit (one-character-prefix callsigns are padded on
+the left), and positions four through six must contain one to three letters
+followed by optional padding spaces. This is a syntactic Type 1 check; it does
+not verify that a callsign has been issued by a licensing authority.
