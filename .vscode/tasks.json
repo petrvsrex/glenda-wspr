@@ -1,0 +1,196 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Glenda-WSPR: Prepare dist",
+      "type": "process",
+      "command": "mkdir",
+      "args": ["-p", "dist"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Glenda-WSPR: Test",
+      "type": "process",
+      "command": "go",
+      "args": ["test", "./..."],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Glenda-WSPR: Vet",
+      "type": "process",
+      "command": "go",
+      "args": ["vet", "./..."],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Glenda-WSPR: Build (host)",
+      "type": "process",
+      "command": "go",
+      "args": ["build", "-o", "dist/glenda-wspr", "./cmd/glenda-wspr"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "dependsOn": ["Glenda-WSPR: Prepare dist"],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    },
+    {
+      "label": "Glenda-WSPR: Build macOS arm64",
+      "type": "process",
+      "command": "go",
+      "args": ["build", "-o", "dist/glenda-wspr-darwin-arm64", "./cmd/glenda-wspr"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "GOOS": "darwin", "GOARCH": "arm64" }
+      },
+      "dependsOn": ["Glenda-WSPR: Prepare dist"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Glenda-WSPR: Build macOS amd64",
+      "type": "process",
+      "command": "go",
+      "args": ["build", "-o", "dist/glenda-wspr-darwin-amd64", "./cmd/glenda-wspr"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "GOOS": "darwin", "GOARCH": "amd64" }
+      },
+      "dependsOn": ["Glenda-WSPR: Prepare dist"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Glenda-WSPR: Build Linux amd64",
+      "type": "process",
+      "command": "go",
+      "args": ["build", "-o", "dist/glenda-wspr-linux-amd64", "./cmd/glenda-wspr"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "GOOS": "linux", "GOARCH": "amd64" }
+      },
+      "dependsOn": ["Glenda-WSPR: Prepare dist"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Glenda-WSPR: Build FreeBSD amd64",
+      "type": "process",
+      "command": "go",
+      "args": ["build", "-o", "dist/glenda-wspr-freebsd-amd64", "./cmd/glenda-wspr"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "GOOS": "freebsd", "GOARCH": "amd64" }
+      },
+      "dependsOn": ["Glenda-WSPR: Prepare dist"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Glenda-WSPR: Build FreeBSD 386",
+      "type": "process",
+      "command": "go",
+      "args": ["build", "-o", "dist/glenda-wspr-freebsd-386", "./cmd/glenda-wspr"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "GOOS": "freebsd", "GOARCH": "386" }
+      },
+      "dependsOn": ["Glenda-WSPR: Prepare dist"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Glenda-WSPR: Build NetBSD amd64",
+      "type": "process",
+      "command": "go",
+      "args": ["build", "-o", "dist/glenda-wspr-netbsd-amd64", "./cmd/glenda-wspr"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "GOOS": "netbsd", "GOARCH": "amd64" }
+      },
+      "dependsOn": ["Glenda-WSPR: Prepare dist"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Glenda-WSPR: Build NetBSD 386",
+      "type": "process",
+      "command": "go",
+      "args": ["build", "-o", "dist/glenda-wspr-netbsd-386", "./cmd/glenda-wspr"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "GOOS": "netbsd", "GOARCH": "386" }
+      },
+      "dependsOn": ["Glenda-WSPR: Prepare dist"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Glenda-WSPR: Build Plan 9 amd64",
+      "type": "process",
+      "command": "go",
+      "args": ["build", "-o", "dist/glenda-wspr-plan9-amd64", "./cmd/glenda-wspr"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "GOOS": "plan9", "GOARCH": "amd64" }
+      },
+      "dependsOn": ["Glenda-WSPR: Prepare dist"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Glenda-WSPR: Build Plan 9 386",
+      "type": "process",
+      "command": "go",
+      "args": ["build", "-o", "dist/glenda-wspr-plan9-386", "./cmd/glenda-wspr"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "GOOS": "plan9", "GOARCH": "386" }
+      },
+      "dependsOn": ["Glenda-WSPR: Prepare dist"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Glenda-WSPR: Cross-build all",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "Glenda-WSPR: Build macOS arm64",
+        "Glenda-WSPR: Build macOS amd64",
+        "Glenda-WSPR: Build Linux amd64",
+        "Glenda-WSPR: Build FreeBSD amd64",
+        "Glenda-WSPR: Build FreeBSD 386",
+        "Glenda-WSPR: Build NetBSD amd64",
+        "Glenda-WSPR: Build NetBSD 386",
+        "Glenda-WSPR: Build Plan 9 amd64",
+        "Glenda-WSPR: Build Plan 9 386"
+      ],
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "Glenda-WSPR: Check (test + vet)",
+      "dependsOrder": "sequence",
+      "dependsOn": ["Glenda-WSPR: Test", "Glenda-WSPR: Vet"],
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    }
+  ]
+}

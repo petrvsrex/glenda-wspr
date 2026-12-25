@@ -1,27 +1,26 @@
 # glenda-wspr
 
-A small, terminal-first WSPR utility written in pure Go.
+A small, terminal-first WSPR encoder written in pure Go.
 
-The first development version implements **WSPR Type 1 encoding to WAV**. It
-has no third-party Go dependencies and does not use CGO. The code is kept
+The encoder supports WSPR message Types 1, 2 and 3 and writes mono PCM WAV
+files. It has no third-party Go dependencies and does not use CGO. The code is
 independent of audio devices so that the protocol and file format can be used
 on macOS, Linux, FreeBSD, NetBSD and Plan 9/9front.
 
 Message-specific packing is separated from the common 50-bit FEC,
-interleaving and synchronisation pipeline. This provides a clear place to add
-WSPR Type 2 and Type 3 packing without changing the shared symbol encoder;
-those message types are not implemented yet.
+interleaving, synchronisation and 4-FSK modulation pipeline.
 
 ## Status
 
-- [x] Type 1 callsign / locator / power packing
+- [x] Type 1 callsign / four-character locator / power packing
+- [x] Type 2 compound callsign / power packing
+- [x] Type 3 callsign hashing / six-character locator / power packing
 - [x] K=32, rate-1/2 convolutional encoding
 - [x] WSPR bit interleaving and synchronisation sequence
 - [x] Continuous-phase 4-FSK modulation
 - [x] Mono signed PCM16 WAV output
 - [ ] WAV input and WSPR decoder
 - [ ] Live audio, CAT and PTT
-- [ ] Type 2 and Type 3 messages
 
 This is an early development version. Validate generated WAV files with
 WSJT-X or another independent WSPR decoder before connecting the output to a
@@ -52,13 +51,30 @@ runs correctly on a particular 9front installation.
 
 ## Usage
 
-Generate a WSPR Type 1 transmission:
+Generate a WSPR Type 1 transmission (selected automatically for a standard
+callsign and a four-character locator):
 
 ```sh
 ./glenda-wspr encode -call PD2K -grid JO22 -power 23 -output beacon.wav
 ```
 
-Write the WAV stream to standard output (diagnostics remain on standard error):
+Generate a Type 2 transmission with a compound callsign and no locator:
+
+```sh
+./glenda-wspr encode -call PJ4/K1ABC -power 37 -output type2.wav
+```
+
+Generate a Type 3 transmission with a six-character locator:
+
+```sh
+./glenda-wspr encode -call PJ4/K1ABC -grid FK52UD -power 37 -output type3.wav
+```
+
+Use `-type 1`, `-type 2` or `-type 3` to select a format explicitly. The
+default `-type auto` chooses Type 3 for a six-character locator, Type 2 for a
+compound callsign without a locator, and Type 1 otherwise.
+
+Write a WAV stream to standard output (diagnostics remain on standard error):
 
 ```sh
 ./glenda-wspr encode -call PD2K -grid JO22 -power 23 -output - > beacon.wav
@@ -66,9 +82,10 @@ Write the WAV stream to standard output (diagnostics remain on standard error):
 
 Options:
 
-- `-call`: standard callsign representable by a Type 1 message; compound callsigns (for example `K1ABC/P`) are not supported yet
-- `-grid`: four-character Maidenhead locator (`AA00` through `RR99`), for example `JO22`
-- `-power`: integer transmit power from 0 through 60 dBm; values are mapped to a representable WSPR power level
+- `-call`: standard callsign for Type 1, Type 2-compatible compound callsign, or a 3-to-12-character alphanumeric/compound callsign to hash for Type 3
+- `-type`: `auto`, `1`, `2` or `3`
+- `-grid`: four-character Maidenhead locator for Type 1; six-character locator for Type 3; omit for Type 2
+- `-power`: integer transmit power from 0 through 60 dBm
 - `-output`: WAV filename, or `-` for standard output
 - `-tone`: centre audio frequency in Hz; default `1500`
 - `-amplitude`: PCM amplitude from greater than zero to `1.0`; default `0.75`
@@ -81,13 +98,47 @@ at 1497.803, 1499.268, 1500.732 and 1502.197 Hz.
 
 The `-power` value is mapped to a representable WSPR power level by the
 protocol correction table. The program prints both the requested and encoded
-power values.
+power values. Type 2 supports one-to-three-character prefixes, one-character
+alphanumeric suffixes and numeric suffixes `/10` through `/99`. Type 3 uses
+the WSJT-X callsign hash (15 bits, lookup3 seed 146) and a six-character
+Maidenhead locator. A Type 3 hash is not itself a callsign announcement; a
+receiver without a corresponding hash-table entry may display an unknown-call
+placeholder.
+
+## Encoder tests
+
+Run all Go tests, including the exact Type 1 symbol vector and Type 2/3
+packing/hash tests:
+
+```sh
+go test ./...
+go test ./internal/wspr -count=1 -v
+```
+
+On macOS with WSJT-X installed, run the offline end-to-end matrix. It asks
+`wsprd` to decode generated WAV files for Types 1, 2 and 3:
+
+```sh
+./scripts/test-encoder-wsprd.sh
+```
+
+The script defaults to `/Applications/wsjtx.app/Contents/MacOS/wsprd`; set
+`WSPR_DECODER=/path/to/wsprd` if it is installed elsewhere. The default WSPR
+dial frequency is 14.0956 MHz; override it with `WSPR_DIAL_MHZ` if needed.
+These tests do not transmit RF. For Type 3, a decoder without a previously
+learned callsign hash may show an unknown-call placeholder; the test checks
+the decoded six-character locator and power instead.
+
+Type 1 callsign validation checks the six-character WSPR field layout. Type 2
+accepts supported compound-call forms only; it does not check whether a
+callsign has been issued by a licensing authority.
 
 ## Protocol references
 
 - [ARRL: WSPR basic specifications](https://www.arrl.org/wspr)
 - [WSJT-X User Guide: WSPR and protocol description](https://wsjtx.github.io/wsjtx/guide-full.html)
 - [WSPR Type 1 encoding example (Robert Östling, SM0YSR)](https://github.com/robertostling/wspr-tools/blob/master/encode.py)
+- [WSJT-X WSPR Type 1/2/3 message packing](https://wsjt.sourceforge.io/wsjtx-main_en.html)
 
 ## Scope and safety
 
@@ -95,32 +146,3 @@ This program only creates an audio file. It does not key a transmitter or
 check band plans, station privileges, RF output power, duty cycle, or local
 operating rules. Review the WAV file and your station configuration before
 using it on air.
-
-## Encoder tests
-
-Run the built-in tests, including the complete 162-symbol Type 1 reference
-vector:
-
-```sh
-go test ./...
-go test ./internal/wspr -run '^TestEncodeType1KnownVector$' -count=1 -v
-```
-
-On macOS with WSJT-X installed, run the offline end-to-end test matrix:
-
-```sh
-./scripts/test-encoder-wsprd.sh
-```
-
-The script uses WSJT-X's `wsprd` executable to decode several generated WAV
-files. It defaults to `/Applications/wsjtx.app/Contents/MacOS/wsprd`; set
-`WSPR_DECODER=/path/to/wsprd` if it is installed elsewhere. The default WSPR
-dial frequency is 14.0956 MHz; override it with `WSPR_DIAL_MHZ` if needed.
-These tests do not transmit RF.
-
-
-Type 1 callsign validation checks the six-character WSPR field layout: the
-third position must be a digit (one-character-prefix callsigns are padded on
-the left), and positions four through six must contain one to three letters
-followed by optional padding spaces. This is a syntactic Type 1 check; it does
-not verify that a callsign has been issued by a licensing authority.

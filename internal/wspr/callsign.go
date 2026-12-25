@@ -14,7 +14,7 @@ func normalizeCallsign(callsign string) (string, error) {
 	callsign = strings.ToUpper(strings.TrimSpace(callsign))
 
 	if strings.ContainsRune(callsign, '/') {
-		return "", errors.New("compound callsigns require WSPR Type 2; only Type 1 is supported")
+		return "", errors.New("compound callsigns are not valid in a Type 1 message; select Type 2 or Type 3")
 	}
 	if len(callsign) < 3 || len(callsign) > 6 {
 		return "", errors.New("Type 1 callsign must contain 3 to 6 characters before padding")
@@ -82,4 +82,28 @@ func normalizeCallsign(callsign string) (string, error) {
 
 func isASCIIAlphaNumeric(c byte) bool {
 	return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+// packCallField converts a normalized six-character callsign field into the
+// 28-bit mixed-radix WSPR callsign value. The input must already have been
+// checked and padded by normalizeCallsign.
+func packCallField(normalized string) (uint64, error) {
+	if len(normalized) != 6 {
+		return 0, fmt.Errorf("packed callsign field must be six characters")
+	}
+	values := [6]int{}
+	for i := 0; i < len(normalized); i++ {
+		values[i] = strings.IndexByte(callAlphabet, normalized[i])
+		if values[i] < 0 {
+			return 0, fmt.Errorf("invalid callsign field character %q", normalized[i])
+		}
+	}
+
+	n := values[0]
+	n = 36*n + values[1]
+	n = 10*n + values[2]
+	n = 27*n + (values[3] - 10)
+	n = 27*n + (values[4] - 10)
+	n = 27*n + (values[5] - 10)
+	return uint64(n), nil
 }

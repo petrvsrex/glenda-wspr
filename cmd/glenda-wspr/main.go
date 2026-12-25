@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"strings"
 
 	"github.com/petrvsrex/glenda-wspr/internal/wav"
 	"github.com/petrvsrex/glenda-wspr/internal/wspr"
@@ -54,11 +55,11 @@ func usage(w io.Writer) {
 	fmt.Fprintf(w, `glenda-wspr %s
 
 Usage:
-  glenda-wspr encode -call CALL -grid GRID -power DBM -output FILE
+  glenda-wspr encode -call CALL -power DBM [-type auto|1|2|3] [-grid GRID] [-output FILE]
   glenda-wspr version
 
 Commands:
-  encode    Encode a WSPR Type 1 message to a mono PCM WAV file
+  encode    Encode a WSPR Type 1, Type 2 or Type 3 message to a mono PCM WAV file
   version   Print version information
 
 Use "glenda-wspr encode -help" for encode options.
@@ -69,8 +70,9 @@ func runEncode(args []string) error {
 	fs := flag.NewFlagSet("encode", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 
-	callsign := fs.String("call", "", "standard callsign (Type 1)")
-	locator := fs.String("grid", "", "four-character Maidenhead locator")
+	callsign := fs.String("call", "", "callsign (standard or compound, depending on -type)")
+	locator := fs.String("grid", "", "4-character locator for Type 1; 6-character locator for Type 3; omit for Type 2")
+	messageType := fs.String("type", "auto", "WSPR message type: auto, 1, 2 or 3 (default auto)")
 	power := fs.Int("power", -1, "transmit power in dBm (0..60)")
 	output := fs.String("output", "wspr.wav", "output WAV file; use - for standard output")
 	tone := fs.Float64("tone", defaultCenterToneHz, "centre audio frequency in Hz (default 1500)")
@@ -78,7 +80,7 @@ func runEncode(args []string) error {
 
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), `Usage:
-  glenda-wspr encode -call CALL -grid GRID -power DBM [-output FILE]
+  glenda-wspr encode -call CALL -power DBM [-type auto|1|2|3] [-grid GRID] [-output FILE]
 
 Options:
 `)
@@ -93,8 +95,21 @@ Options:
 	if fs.NArg() != 0 {
 		return errors.New("unexpected positional arguments; see -help")
 	}
-	if *callsign == "" || *locator == "" || *power < 0 {
-		return errors.New("-call, -grid, and -power are required; see -help")
+	if *callsign == "" || *power < 0 {
+		return errors.New("-call and -power are required; see -help")
+	}
+	selectedType, err := selectMessageType(*messageType, *callsign, *locator)
+	if err != nil {
+		return err
+	}
+	if selectedType == "1" && *locator == "" {
+		return errors.New("-grid is required for WSPR Type 1")
+	}
+	if selectedType == "2" && *locator != "" {
+		return errors.New("WSPR Type 2 does not carry a locator; omit -grid")
+	}
+	if selectedType == "3" && *locator == "" {
+		return errors.New("a six-character -grid is required for WSPR Type 3")
 	}
 	if math.IsNaN(*tone) || math.IsInf(*tone, 0) {
 		return errors.New("-tone must be a finite frequency")
@@ -112,7 +127,15 @@ Options:
 	if err != nil {
 		return err
 	}
-	symbols, err := wspr.EncodeType1(*callsign, *locator, *power)
+	var symbols []byte
+	switch selectedType {
+	case "1":
+		symbols, err = wspr.EncodeType1(*callsign, *locator, *power)
+	case "2":
+		symbols, err = wspr.EncodeType2(*callsign, *power)
+	case "3":
+		symbols, err = wspr.EncodeType3(*callsign, *locator, *power)
+	}
 	if err != nil {
 		return err
 	}
@@ -142,12 +165,20 @@ Options:
 	}
 
 	if *output == "-" {
-		fmt.Fprintf(os.Stderr, "Wrote WSPR Type 1 WAV to stdout: %s %s %d dBm (encoded as %d dBm), %d symbols, %.3f seconds\n",
-			*callsign, *locator, *power, effectivePower, len(symbols), secondsPerMessage)
+		if selectedType == "2" {
+			fmt.Fprintf(os.Stderr, "Wrote WSPR Type 2 WAV to stdout: %s, %d dBm (encoded as %d dBm), %d symbols, %.3f seconds\n",
+				*callsign, *power, effectivePower, len(symbols), secondsPerMessage)
+		} else {
+			fmt.Fprintf(os.Stderr, "Wrote WSPR Type %s WAV to stdout: %s %s, %d dBm (encoded as %d dBm), %d symbols, %.3f seconds\n",
+				selectedType, *callsign, *locator, *power, effectivePower, len(symbols), secondsPerMessage)
+		}
 	} else {
 		fmt.Printf("Wrote %s\n", *output)
+		fmt.Printf("  Type:      WSPR Type %s\n", selectedType)
 		fmt.Printf("  Callsign:  %s\n", *callsign)
-		fmt.Printf("  Locator:   %s\n", *locator)
+		if selectedType != "2" {
+			fmt.Printf("  Locator:   %s\n", strings.ToUpper(strings.TrimSpace(*locator)))
+		}
 		fmt.Printf("  Power:     %d dBm (encoded as %d dBm)\n", *power, effectivePower)
 		fmt.Printf("  Symbols:   %d\n", len(symbols))
 		fmt.Printf("  Audio:     mono PCM16, %d Hz, %.3f Hz centre frequency\n", sampleRate, *tone)
@@ -185,4 +216,25 @@ func modulate(symbols []byte, centerToneHz, amplitude float64) []int16 {
 // tone. WSPR tone spacing is sampleRate/samplesPerSymbol.
 func toneFrequency(centerToneHz float64, symbol byte) float64 {
 	return centerToneHz + (float64(symbol)-1.5)*toneSpacingHz
+}
+
+// selectMessageType resolves the explicit type or the CLI's automatic mode.
+// A six-character locator takes precedence because Type 3 can hash either a
+// standard or compound callsign.
+func selectMessageType(requested, callsign, locator string) (string, error) {
+	selected := strings.ToLower(strings.TrimSpace(requested))
+	if selected == "auto" {
+		switch {
+		case len(strings.TrimSpace(locator)) == 6:
+			selected = "3"
+		case strings.Contains(callsign, "/"):
+			selected = "2"
+		default:
+			selected = "1"
+		}
+	}
+	if selected != "1" && selected != "2" && selected != "3" {
+		return "", errors.New("-type must be auto, 1, 2 or 3")
+	}
+	return selected, nil
 }

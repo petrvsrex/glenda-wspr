@@ -157,3 +157,130 @@ func TestInvalidInput(t *testing.T) {
 		}
 	}
 }
+
+func TestCallsignHash15KnownVector(t *testing.T) {
+	// WSJT-X's lookup3 hash (seed 146) for K9AN has 22-bit value
+	// 2288505; WSPR Type 3 transmits its low 15 bits.
+	if got, want := callsignHash15("K9AN"), uint16(27513); got != want {
+		t.Fatalf("callsignHash15(K9AN) = %d, want %d", got, want)
+	}
+}
+
+func TestPackType2KnownFields(t *testing.T) {
+	cases := []struct {
+		call string
+		want uint64
+	}{
+		{"PJ4/K1ABC", 1086526029314663},
+		{"K1ABC/P", 1086526032526567},
+		{"K1ABC/12", 1086526032528231},
+	}
+	for _, tc := range cases {
+		got, err := PackType2(tc.call, 37)
+		if err != nil {
+			t.Fatalf("PackType2(%q): %v", tc.call, err)
+		}
+		if got != tc.want {
+			t.Errorf("PackType2(%q) = %d, want %d", tc.call, got, tc.want)
+		}
+	}
+}
+
+func TestEncodeType2Produces162Symbols(t *testing.T) {
+	for _, call := range []string{"PJ4/K1ABC", "K1ABC/P", "K1ABC/12"} {
+		symbols, err := EncodeType2(call, 37)
+		if err != nil {
+			t.Fatalf("EncodeType2(%q): %v", call, err)
+		}
+		assertValidSymbols(t, symbols)
+	}
+}
+
+func TestParseCompoundCallsign(t *testing.T) {
+	valid := []string{"PJ4/K1ABC", "DL/K1ABC", "P/PD2K", "K1ABC/P", "K1ABC/0", "K1ABC/10", "K1ABC/99"}
+	for _, call := range valid {
+		if _, err := parseCompoundCallsign(call); err != nil {
+			t.Errorf("parseCompoundCallsign(%q): %v", call, err)
+		}
+	}
+	invalid := []string{"", "K1ABC", "/K1ABC", "K1ABC/", "K1ABC/00", "K1ABC/09", "K1ABC/QRP", "PJ4/K1ABC/P", "TOOLONG/K1ABC", "K1ABC/12/3", "K1AB C/P"}
+	for _, call := range invalid {
+		if _, err := parseCompoundCallsign(call); err == nil {
+			t.Errorf("parseCompoundCallsign(%q): expected error", call)
+		}
+	}
+}
+
+func TestNormalizeLocator6(t *testing.T) {
+	valid := []string{"FN42AX", "FK52UD", "JO21AA", "rr99xx", "AA00AA"}
+	for _, grid := range valid {
+		if _, err := normalizeLocator6(grid); err != nil {
+			t.Errorf("normalizeLocator6(%q): %v", grid, err)
+		}
+	}
+	invalid := []string{"", "FN42A", "FN42AXX", "SN42AX", "FN42AY", "FN42A0", "FN4!AX"}
+	for _, grid := range invalid {
+		if _, err := normalizeLocator6(grid); err == nil {
+			t.Errorf("normalizeLocator6(%q): expected error", grid)
+		}
+	}
+}
+
+func TestPackType3KnownFields(t *testing.T) {
+	cases := []struct {
+		call, grid string
+		want       uint64
+	}{
+		{"K1ABC", "FN42AX", 687037699898522},
+		{"PJ4/K1ABC", "FK52UD", 598761149991834},
+	}
+	for _, tc := range cases {
+		got, err := PackType3(tc.call, tc.grid, 37)
+		if err != nil {
+			t.Fatalf("PackType3(%q, %q): %v", tc.call, tc.grid, err)
+		}
+		if got != tc.want {
+			t.Errorf("PackType3(%q, %q) = %d, want %d", tc.call, tc.grid, got, tc.want)
+		}
+	}
+}
+
+func TestNormalizeType3Callsign(t *testing.T) {
+	valid := []string{"K1ABC", "PJ4/K1ABC", "K1ABC/QRP", "W4/G0XYZ", "ABCDEFGHIJKL"}
+	for _, call := range valid {
+		if _, err := normalizeType3Callsign(call); err != nil {
+			t.Errorf("normalizeType3Callsign(%q): %v", call, err)
+		}
+	}
+	invalid := []string{"", "AB", "ABCDEFGHIJKLM", "/K1ABC", "K1ABC/", "K1ABC/P/Q", "K1AB C", "K1ABC+P"}
+	for _, call := range invalid {
+		if _, err := normalizeType3Callsign(call); err == nil {
+			t.Errorf("normalizeType3Callsign(%q): expected error", call)
+		}
+	}
+}
+
+func TestEncodeType3Produces162Symbols(t *testing.T) {
+	for _, tc := range []struct{ call, grid string }{
+		{"K1ABC", "FN42AX"},
+		{"PJ4/K1ABC", "FK52UD"},
+	} {
+		symbols, err := EncodeType3(tc.call, tc.grid, 37)
+		if err != nil {
+			t.Fatalf("EncodeType3(%q, %q): %v", tc.call, tc.grid, err)
+		}
+		assertValidSymbols(t, symbols)
+	}
+}
+
+func assertValidSymbols(t *testing.T, symbols []byte) {
+	t.Helper()
+	if len(symbols) != SymbolCount {
+		t.Fatalf("got %d symbols, want %d", len(symbols), SymbolCount)
+	}
+	for i, symbol := range symbols {
+		if symbol > 3 {
+			t.Fatalf("symbol %d = %d, outside 0..3", i, symbol)
+		}
+	}
+}
