@@ -32,6 +32,13 @@ func RefineSearchCandidate(samples []int16, sampleRate, samplesPerSymbol int, sy
 		return SearchCandidate{}, errors.New("refinement grid is too large; reduce radius or increase step")
 	}
 
+	if candidate.CoarseCenterHz <= 0 {
+		candidate.CoarseCenterHz = candidate.CenterHz
+	}
+	if candidate.CoarseStartSample == 0 && candidate.StartSample != 0 {
+		candidate.CoarseStartSample = candidate.StartSample
+	}
+
 	messageSamples := 162 * samplesPerSymbol
 	maxStart := len(samples) - messageSamples
 	if candidate.StartSample < 0 || candidate.StartSample > maxStart {
@@ -76,6 +83,7 @@ func RefineSearchCandidate(samples []int16, sampleRate, samplesPerSymbol int, sy
 	}
 	best.Refined = true
 	best.RefinementScore = bestScore
+	best.FrequencyShiftHz = best.CenterHz - candidate.CoarseCenterHz
 	return best, nil
 }
 

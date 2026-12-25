@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import importlib.util
+import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,11 +29,20 @@ class BenchmarkParserTests(unittest.TestCase):
         self.assertEqual(records[1]["locator"], "")
         self.assertEqual(records[2]["locator"], "FK52UD")
 
+    def test_parse_candidate_limits(self):
+        self.assertEqual(MODULE.parse_candidate_limits("8, 16,24"), [8, 16, 24])
+        with self.assertRaises(Exception):
+            MODULE.parse_candidate_limits("8,0,24")
+        with self.assertRaises(Exception):
+            MODULE.parse_candidate_limits("8,16,16")
+        with self.assertRaises(Exception):
+            MODULE.parse_candidate_limits("201")
+
     def test_match_type1_type2_type3_and_frequency(self):
         candidates = [
-            {"index": 1, "center_hz": 1382.0, "message": {"type": 1, "callsign": "KI7RM", "locator": "CN85", "power_dbm": 37}},
-            {"index": 2, "center_hz": 1401.0, "message": {"type": 2, "callsign": "PJ4/K1ABC", "power_dbm": 37}},
-            {"index": 3, "center_hz": 1450.0, "message": {"type": 3, "locator": "FK52UD", "power_dbm": 37}},
+            {"index": 1, "center_hz": 1382.0, "quality_score": 0.9, "message": {"type": 1, "callsign": "KI7RM", "locator": "CN85", "power_dbm": 37}},
+            {"index": 2, "center_hz": 1401.0, "quality_score": 0.8, "message": {"type": 2, "callsign": "PJ4/K1ABC", "power_dbm": 37}},
+            {"index": 3, "center_hz": 1450.0, "quality_score": 0.7, "message": {"type": 3, "locator": "FK52UD", "power_dbm": 37}},
         ]
         references = [
             {"type": 1, "callsign": "KI7RM", "locator": "CN85", "power_dbm": 37, "frequency_hz": 1382.1},
@@ -42,12 +53,79 @@ class BenchmarkParserTests(unittest.TestCase):
         self.assertEqual(len(matches), 3)
         self.assertEqual(missed, [])
         self.assertEqual(unmatched, [])
+        self.assertEqual(matches[0]["candidate"]["quality_score"], 0.9)
 
     def test_frequency_mismatch_is_not_confirmed(self):
         candidate = {"index": 1, "center_hz": 1500.0, "message": {"type": 1, "callsign": "K1ABC", "locator": "FN42", "power_dbm": 37}}
         reference = {"type": 1, "callsign": "K1ABC", "locator": "FN42", "power_dbm": 37, "frequency_hz": 1510.0}
         self.assertFalse(MODULE.matches_reference(candidate, reference, 5.0))
 
+    def test_summary_includes_runtime_and_candidate_measurement_aggregates(self):
+        result = {
+            "reference_count": 4,
+            "candidate_count": 3,
+            "refined_candidates": 3,
+            "glenda_valid_payloads": 1,
+            "matched": 1,
+            "reference_missed": 3,
+            "glenda_unmatched": 0,
+            "elapsed_seconds": 1.25,
+            "candidate_measurements": [{"quality_score": 0.75}, {"quality_score": 0.25}],
+        }
+        run = MODULE.summarize_run(8, [result], [])
+        self.assertEqual(run["totals"]["candidate_count"], 3)
+        self.assertAlmostEqual(run["totals"]["elapsed_seconds"], 1.25)
+        self.assertAlmostEqual(run["totals"]["mean_candidate_quality_score"], 0.5)
+
+
+    def test_run_one_retains_measurements_for_matched_and_rejected_candidates(self):
+        fake_report = {
+            "refined_candidates": 2,
+            "candidates": [
+                {
+                    "index": 1,
+                    "center_hz": 1500.2,
+                    "quality_score": 0.9,
+                    "fano_path_metric": 1234,
+                    "fano_metric_per_input_bit": 15.23,
+                    "fec_status": "unconfirmed",
+                    "message": {"type": 1, "callsign": "PD2K", "locator": "JO21", "power_dbm": 10},
+                },
+                {
+                    "index": 2,
+                    "center_hz": 1510.0,
+                    "quality_score": 0.2,
+                    "fano_path_metric": None,
+                    "fano_metric_per_input_bit": None,
+                    "fec_status": "rejected",
+                    "fec_error": "Fano decoder timed out",
+                },
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fake_binary = root / "fake-glenda"
+            fake_binary.write_text(
+                "#!/usr/bin/env python3\nimport json\nprint(json.dumps(" + repr(fake_report) + "))\n"
+            )
+            fake_binary.chmod(0o755)
+            wav_path = root / "sample.wav"
+            wav_path.write_bytes(b"not read by the fake binary")
+            reference = [{
+                "type": 1,
+                "callsign": "PD2K",
+                "locator": "JO21",
+                "power_dbm": 10,
+                "frequency_hz": 1500.0,
+            }]
+            result = MODULE.run_one(fake_binary, wav_path, reference, 5.0, 8)
+
+        self.assertEqual(result["candidate_count"], 2)
+        measurements = {item["index"]: item for item in result["candidate_measurements"]}
+        self.assertEqual(measurements[1]["reference_status"], "matched")
+        self.assertEqual(measurements[1]["fano_path_metric"], 1234)
+        self.assertEqual(measurements[2]["reference_status"], "not_decoded")
+        self.assertEqual(result["matches"][0]["candidate"]["quality_score"], 0.9)
 
 if __name__ == "__main__":
     unittest.main()

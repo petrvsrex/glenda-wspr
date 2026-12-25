@@ -114,11 +114,11 @@ Example for a real recording:
 
 This is an early WSPR decoder, not yet a full-strength replacement for
 WSJT-X. Acquisition is still coarse: it uses 24 sync symbols, a 100 ms timing
-step and a 0.7324 Hz frequency grid by default. The top candidates receive a
-local refinement (default ±50 ms / ±0.4 Hz) using 24 sync symbols, followed by
-full 162-symbol sync verification. Candidate duplicates are suppressed using
-time and frequency proximity. Candidates are then decoded with soft decisions
-and a bounded Fano search. There is not yet wide-range drift correction,
+step and a 0.7324 Hz frequency grid by default. Up to 24 candidates are
+retained, locally refined (default ±50 ms / ±0.4 Hz) using 24 sync symbols,
+and verified against all 162 sync symbols. Candidate duplicates are suppressed
+using time and frequency proximity. Candidates are then decoded with soft
+decisions and a bounded Fano search. There is not yet wide-range drift correction,
 multi-pass decoding or successive interference cancellation. Some real signals may therefore be
 missed until those stages are implemented. Input must be mono PCM16 WAV at
 12,000 samples/second. The Fano search has a finite work budget to keep runtimes
@@ -221,18 +221,32 @@ WAV file and your station configuration before using it on air.
 
 ## Decoder refinement and benchmark
 
-The `-search` decoder now performs a bounded local refinement around the top
-coarse candidates. Defaults are a 50 ms timing radius with 25 ms steps and a
-0.4 Hz frequency radius with 0.2 Hz steps. Refinement uses 24 sync symbols
+`-max-candidates` controls how many candidates are acquired, locally refined
+and passed to FEC/payload decoding. It accepts values from 1 through 200 and
+defaults to 24. For example, compare the same recording with 8, 16 and 24
+candidates:
+
+```sh
+./glenda-wspr decode -input testwavs/170821_1642.wav -search -max-candidates 24
+```
+
+Defaults for local refinement are a 50 ms timing radius with 25 ms steps and
+a 0.4 Hz frequency radius with 0.2 Hz steps. Refinement uses 24 sync symbols
 for its local score, then verifies each retained candidate against all 162
 sync symbols. Candidate de-duplication defaults to 4.5 Hz and 2 seconds so
 nearby FFT-bin aliases are merged without merging a later WSPR slot.
 
-The Fano path metric is also reported as a value per convolutional input
-step (81 trellis steps for WSPR). This is a relative diagnostic for runs using
-the same decoder and LLR scaling; it is not a probability or a standalone
-accept/reject threshold. A structurally valid FEC result is labelled
-`UNCONFIRMED` until it is matched with an independent reference.
+Candidates are ranked using a heuristic quality score based on four signal
+measurements: full-sync energy, mean tone confidence, frequency support across
+the coarse timing scan, and the normalized Fano path metric when the Fano
+search completes. Structural payload validation also contributes to the score.
+It is a sorting aid, not a probability or proof that a transmission is genuine.
+Frequency support indicates how consistently a frequency bin produced a
+usable candidate across coarse timing positions.
+The Fano path metric is reported per convolutional input step (81 trellis
+steps for WSPR); it is only comparable when using the same decoder and LLR
+scaling. Even a structurally valid payload remains `UNCONFIRMED` until it is
+matched against an independent reference.
 
 For machine-readable output, use:
 
@@ -240,9 +254,12 @@ For machine-readable output, use:
 ./glenda-wspr decode -input testwavs/170821_1642.wav -search -json
 ```
 
-The benchmark runner compares decoded messages with precomputed `wsprd`
-reference logs. Keep the original WAV recordings locally in `testwavs/` and
-commit the small reference text files under `testdata/reference/`:
+The benchmark runner automatically compares candidate limits 8, 16 and 24
+against precomputed `wsprd` reference logs. It reports confirmed matches,
+missed reference messages, all candidate measurements (including rejected
+candidates and matched candidates), and elapsed time per candidate limit.
+Keep the original WAV recordings locally in `testwavs/` and commit the small
+reference text files under `testdata/reference/`:
 
 ```sh
 ./scripts/benchmark-decoder.sh
@@ -258,8 +275,10 @@ The benchmark requires Python 3 but no third-party Python packages. It uses
 the 14.0956 MHz dial-frequency reference by default; override it with
 `WSPR_DIAL_MHZ` (for example `WSPR_DIAL_MHZ=14.0956`).
 The default frequency matching tolerance is 5 Hz and can be changed with
-`WSPR_BENCH_FREQ_TOLERANCE_HZ`. Set `WSPR_BENCH_OUTPUT=benchmark.json` to save
-a detailed JSON report. Reference matches are called `confirmed` only in the
+`WSPR_BENCH_FREQ_TOLERANCE_HZ`. Set `WSPR_BENCH_CANDIDATE_LIMITS=8,16,24`
+to change the comparison set, or use `WSPR_BENCH_MAX_CANDIDATES=24` to run a
+single limit. Set `WSPR_BENCH_OUTPUT=benchmark.json` to save a detailed JSON
+report. Reference matches are called `confirmed` only in the
 context of this dataset comparison. Glenda-only decodes are reported as
 unmatched, not automatically classified as false positives, because the
 reference decoder may itself miss weak or unusual signals.

@@ -26,7 +26,12 @@ set -- \
     --reference-dir "$REFERENCE_DIR" \
     --dial-mhz "${WSPR_DIAL_MHZ:-14.0956}" \
     --frequency-tolerance-hz "${WSPR_BENCH_FREQ_TOLERANCE_HZ:-5.0}" \
-    --max-candidates "${WSPR_BENCH_MAX_CANDIDATES:-24}"
+    --candidate-limits "${WSPR_BENCH_CANDIDATE_LIMITS:-8,16,24}"
+
+# Retain the old environment variable as a single-limit override.
+if [ -n "${WSPR_BENCH_MAX_CANDIDATES:-}" ]; then
+    set -- "$@" --max-candidates "$WSPR_BENCH_MAX_CANDIDATES"
+fi
 
 if [ -n "${WSPR_BENCH_OUTPUT:-}" ]; then
     set -- "$@" --output "$WSPR_BENCH_OUTPUT"

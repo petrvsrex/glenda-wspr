@@ -122,15 +122,19 @@ func TestDecodeCandidateFanoPayload(t *testing.T) {
 	samples := make([]int16, startSample+len(payload))
 	copy(samples[startSample:], payload)
 
-	message, _, err := decodeCandidate(samples, sampleRate, dsp.SearchCandidate{
+	decoded, err := decodeCandidate(samples, sampleRate, dsp.SearchCandidate{
 		StartSample: startSample,
 		CenterHz:    defaultCenterToneHz,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	message := decoded.Message
 	if message.Type != 1 || message.Callsign != "PD2K" || message.Locator != "JO21" || message.PowerDBm != 10 {
 		t.Fatalf("decoded message = %+v, want PD2K JO21 10 Type 1", message)
+	}
+	if !decoded.FanoCompleted || decoded.FanoPathMetric <= 0 {
+		t.Fatalf("Fano result = %+v, want a completed positive path metric", decoded)
 	}
 }
 
@@ -168,5 +172,36 @@ func TestDecodeWAVRejectsIncompleteTransmission(t *testing.T) {
 	}
 	if _, err := decodeWAV(filename, defaultCenterToneHz, 0); err == nil {
 		t.Fatal("expected incomplete-transmission error")
+	}
+}
+
+func TestSetCandidateQualityUsesSignalMetricsAndPayloadValidation(t *testing.T) {
+	metric := 128.0
+	item := candidateReport{
+		SyncEnergyScore:       0.9,
+		MeanToneConfidence:    0.8,
+		FrequencyConsistency:  0.75,
+		FanoMetricPerInputBit: &metric,
+		FECStatus:             "unconfirmed",
+	}
+	setCandidateQuality(&item)
+	if item.QualityScore <= 0 || item.QualityScore > 1 {
+		t.Fatalf("quality score = %.4f, want a value in (0,1]", item.QualityScore)
+	}
+	if item.FanoQualityComponent != 0.5 {
+		t.Errorf("Fano component = %.4f, want 0.5", item.FanoQualityComponent)
+	}
+	if item.PayloadQualityComponent != 1 {
+		t.Errorf("payload component = %.4f, want 1 for a structurally valid payload", item.PayloadQualityComponent)
+	}
+	withoutFano := candidateReport{
+		SyncEnergyScore:      item.SyncEnergyScore,
+		MeanToneConfidence:   item.MeanToneConfidence,
+		FrequencyConsistency: item.FrequencyConsistency,
+		FECStatus:            item.FECStatus,
+	}
+	setCandidateQuality(&withoutFano)
+	if withoutFano.QualityScore >= item.QualityScore {
+		t.Errorf("candidate with Fano evidence should rank above identical candidate without it: %.4f >= %.4f", withoutFano.QualityScore, item.QualityScore)
 	}
 }

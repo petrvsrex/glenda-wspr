@@ -6,4 +6,6 @@ wspr_spots.txt
 wspr_timer.out
 wspr_wisdom.dat
 .DS_Store
+benchmark.json
 /dist/
+

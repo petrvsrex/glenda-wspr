@@ -7,7 +7,10 @@ import (
 	"sort"
 )
 
-const defaultSearchPilotCount = 24
+const (
+	defaultSearchPilotCount = 24
+	maxSupportedCandidates  = 200
+)
 
 // SearchOptions controls the first-stage WSPR acquisition search.
 type SearchOptions struct {
@@ -19,7 +22,6 @@ type SearchOptions struct {
 	MinSyncScore  float64
 	MinPeakRatio  float64
 
-	RefineTopCandidates   int
 	RefineTimeRadiusMS    int
 	RefineTimeStepMS      int
 	RefineFrequencyRadius float64
@@ -41,7 +43,6 @@ func DefaultSearchOptions() SearchOptions {
 		MaxCandidates:         24,
 		MinSyncScore:          0.58,
 		MinPeakRatio:          1.15,
-		RefineTopCandidates:   8,
 		RefineTimeRadiusMS:    50,
 		RefineTimeStepMS:      25,
 		RefineFrequencyRadius: 0.4,
@@ -54,21 +55,24 @@ func DefaultSearchOptions() SearchOptions {
 
 // SearchCandidate is an acquired signal candidate. StartSample and CenterHz
 // contain the refined estimate when Refined is true; CoarseStartSample and
-// CoarseCenterHz preserve the initial FFT-grid estimate.
+// CoarseCenterHz preserve the initial FFT-grid estimate. FrequencyConsistency
+// is the fraction of coarse timing positions that supported this frequency bin.
 type SearchCandidate struct {
-	StartSample        int
-	StartSeconds       float64
-	CenterHz           float64
-	SyncEnergyScore    float64
-	PeakRatio          float64
-	HardSyncMatches    int
-	MeanToneConfidence float64
-	Symbols            []byte
-	SearchRank         float64
-	CoarseStartSample  int
-	CoarseCenterHz     float64
-	Refined            bool
-	RefinementScore    float64
+	StartSample          int
+	StartSeconds         float64
+	CenterHz             float64
+	SyncEnergyScore      float64
+	PeakRatio            float64
+	HardSyncMatches      int
+	MeanToneConfidence   float64
+	FrequencyConsistency float64
+	FrequencyShiftHz     float64
+	Symbols              []byte
+	SearchRank           float64
+	CoarseStartSample    int
+	CoarseCenterHz       float64
+	Refined              bool
+	RefinementScore      float64
 }
 
 // SearchResult describes a scan over all complete 162-symbol windows in a
@@ -83,8 +87,9 @@ type SearchResult struct {
 }
 
 type scoredBin struct {
-	candidate SearchCandidate
-	rank      float64
+	candidate    SearchCandidate
+	rank         float64
+	supportCount int
 }
 
 // SearchWSPR scans a complete recording for WSPR candidates. It uses the
@@ -109,8 +114,8 @@ func SearchWSPR(samples []int16, sampleRate, samplesPerSymbol int, syncBits [162
 	if opts.PilotCount < 8 || opts.PilotCount > 162 {
 		return SearchResult{}, errors.New("pilot count must be between 8 and 162")
 	}
-	if opts.MaxCandidates <= 0 {
-		return SearchResult{}, errors.New("maximum candidates must be positive")
+	if opts.MaxCandidates <= 0 || opts.MaxCandidates > maxSupportedCandidates {
+		return SearchResult{}, fmt.Errorf("maximum candidates must be between 1 and %d", maxSupportedCandidates)
 	}
 	if opts.MinSyncScore <= 0 || opts.MinSyncScore >= 1 {
 		return SearchResult{}, errors.New("minimum sync score must be between 0 and 1")
@@ -118,7 +123,7 @@ func SearchWSPR(samples []int16, sampleRate, samplesPerSymbol int, syncBits [162
 	if opts.MinPeakRatio <= 0 {
 		return SearchResult{}, errors.New("minimum peak ratio must be positive")
 	}
-	if opts.RefineTopCandidates < 0 || opts.RefineTimeRadiusMS < 0 || opts.RefineTimeStepMS <= 0 ||
+	if opts.RefineTimeRadiusMS < 0 || opts.RefineTimeStepMS <= 0 ||
 		math.IsNaN(opts.RefineFrequencyRadius) || math.IsInf(opts.RefineFrequencyRadius, 0) || opts.RefineFrequencyRadius < 0 ||
 		math.IsNaN(opts.RefineFrequencyStep) || math.IsInf(opts.RefineFrequencyStep, 0) || opts.RefineFrequencyStep <= 0 ||
 		opts.RefinePilotCount < 8 || opts.RefinePilotCount > 162 {
@@ -240,17 +245,27 @@ func SearchWSPR(samples []int16, sampleRate, samplesPerSymbol int, syncBits [162
 				CoarseCenterHz:    centerHz,
 				SearchRank:        rank,
 			}
+			bestByFrequency[i].supportCount++
 			if rank > bestByFrequency[i].rank {
-				bestByFrequency[i] = scoredBin{candidate: candidate, rank: rank}
+				bestByFrequency[i].candidate = candidate
+				bestByFrequency[i].rank = rank
 			}
 		}
 	}
 
 	candidates := make([]scoredBin, 0, frequencyCount)
 	for _, item := range bestByFrequency {
-		if item.rank > 0 {
-			candidates = append(candidates, item)
+		if item.rank <= 0 {
+			continue
 		}
+		// Frequency consistency measures how often this same frequency bin
+		// produced a usable sync/peak candidate across the coarse timing scan.
+		// It gives persistent frequency evidence a modest advantage over a
+		// one-off sync-score spike.
+		item.candidate.FrequencyConsistency = float64(item.supportCount) / float64(len(startPositions))
+		item.rank *= 0.8 + 0.4*item.candidate.FrequencyConsistency
+		item.candidate.SearchRank = item.rank
+		candidates = append(candidates, item)
 	}
 	sort.Slice(candidates, func(i, j int) bool { return candidates[i].rank > candidates[j].rank })
 
@@ -274,9 +289,6 @@ func SearchWSPR(samples []int16, sampleRate, samplesPerSymbol int, syncBits [162
 
 	refinedCount := 0
 	for i := range selected {
-		if i >= opts.RefineTopCandidates {
-			break
-		}
 		refined, refineErr := RefineSearchCandidate(
 			samples, sampleRate, samplesPerSymbol, syncBits, selected[i],
 			opts.RefineTimeRadiusMS, opts.RefineTimeStepMS,

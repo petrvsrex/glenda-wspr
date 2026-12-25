@@ -49,6 +49,9 @@ func TestSearchWSPRFindsOffsetAndFrequency(t *testing.T) {
 	if best.HardSyncMatches < 150 {
 		t.Errorf("hard sync matches = %d, want >= 150", best.HardSyncMatches)
 	}
+	if best.FrequencyConsistency <= 0 || best.FrequencyConsistency > 1 {
+		t.Errorf("frequency consistency = %.4f, want a value in (0,1]", best.FrequencyConsistency)
+	}
 }
 
 func TestSearchWSPRFindsTwoFrequencyChannels(t *testing.T) {
@@ -160,6 +163,9 @@ func TestRefineSearchCandidateFindsSubBinFrequencyAndTiming(t *testing.T) {
 	if got.RefinementScore < 0.95 {
 		t.Errorf("refinement score = %.4f, want >= 0.95", got.RefinementScore)
 	}
+	if math.Abs(got.FrequencyShiftHz) > 0.4 {
+		t.Errorf("frequency shift = %.3f Hz, want within refinement radius", got.FrequencyShiftHz)
+	}
 }
 
 func TestCandidateDuplicateUsesBothFrequencyAndTime(t *testing.T) {
@@ -191,5 +197,15 @@ func TestDeduplicateSearchCandidatesAfterRefinement(t *testing.T) {
 	}
 	if got[0].CenterHz != 1500.1 || got[1].CenterHz != 1507.0 || got[2].StartSeconds != 5.0 {
 		t.Fatalf("unexpected deduplicated order: %+v", got)
+	}
+}
+
+func TestSearchWSPRRejectsCandidateLimitAboveMaximum(t *testing.T) {
+	opts := DefaultSearchOptions()
+	opts.MaxCandidates = maxSupportedCandidates + 1
+	samples := make([]int16, wspr.SymbolCount*8192)
+	_, err := SearchWSPR(samples, 12000, 8192, wspr.SyncSequence(), opts)
+	if err == nil {
+		t.Fatal("expected candidate limit validation error")
 	}
 }

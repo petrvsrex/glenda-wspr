@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/petrvsrex/glenda-wspr/internal/dsp"
@@ -85,9 +86,8 @@ func runDecode(args []string) error {
 	minFrequency := fs.Float64("min-frequency", 1300, "minimum centre audio frequency for -search (Hz)")
 	maxFrequency := fs.Float64("max-frequency", 1700, "maximum centre audio frequency for -search (Hz)")
 	timeStep := fs.Int("time-step-ms", 100, "coarse timing-search step for -search (milliseconds)")
-	maxCandidates := fs.Int("max-candidates", 24, "maximum candidates reported by -search")
+	maxCandidates := fs.Int("max-candidates", 24, "maximum candidates to acquire, refine and decode (1..200)")
 	jsonOutput := fs.Bool("json", false, "emit machine-readable JSON (requires -search)")
-	refineTop := fs.Int("refine-top", 8, "number of top candidates to refine")
 	refineTimeRadius := fs.Int("refine-time-radius-ms", 50, "local timing refinement radius (milliseconds)")
 	refineTimeStep := fs.Int("refine-time-step-ms", 25, "local timing refinement step (milliseconds)")
 	refineFrequencyRadius := fs.Float64("refine-frequency-radius-hz", 0.4, "local frequency refinement radius (Hz)")
@@ -125,7 +125,6 @@ Options:
 		opts.MaxCenterHz = *maxFrequency
 		opts.TimeStepMS = *timeStep
 		opts.MaxCandidates = *maxCandidates
-		opts.RefineTopCandidates = *refineTop
 		opts.RefineTimeRadiusMS = *refineTimeRadius
 		opts.RefineTimeStepMS = *refineTimeStep
 		opts.RefineFrequencyRadius = *refineFrequencyRadius
@@ -161,24 +160,34 @@ Options:
 // for each candidate. Acquisition remains coarse, so false candidates can
 // still occur and real signals may be missed.
 type candidateReport struct {
-	Index                 int            `json:"index"`
-	SearchRank            float64        `json:"search_rank"`
-	StartSeconds          float64        `json:"start_seconds"`
-	StartSample           int            `json:"start_sample"`
-	CoarseStartSample     int            `json:"coarse_start_sample"`
-	CenterHz              float64        `json:"center_hz"`
-	CoarseCenterHz        float64        `json:"coarse_center_hz"`
-	Refined               bool           `json:"refined"`
-	RefinementScore       float64        `json:"refinement_score"`
-	SyncEnergyScore       float64        `json:"sync_energy_score"`
-	PeakRatio             float64        `json:"peak_ratio"`
-	HardSyncMatches       int            `json:"hard_sync_matches"`
-	MeanToneConfidence    float64        `json:"mean_tone_confidence"`
-	FECStatus             string         `json:"fec_status"`
-	FECError              string         `json:"fec_error,omitempty"`
-	FanoPathMetric        int            `json:"fano_path_metric,omitempty"`
-	FanoMetricPerInputBit float64        `json:"fano_metric_per_input_bit,omitempty"`
-	Message               *messageReport `json:"message,omitempty"`
+	Index                     int            `json:"index"`
+	QualityRank               int            `json:"quality_rank"`
+	QualityScore              float64        `json:"quality_score"`
+	SearchRank                float64        `json:"search_rank"`
+	StartSeconds              float64        `json:"start_seconds"`
+	StartSample               int            `json:"start_sample"`
+	CoarseStartSample         int            `json:"coarse_start_sample"`
+	CenterHz                  float64        `json:"center_hz"`
+	CoarseCenterHz            float64        `json:"coarse_center_hz"`
+	FrequencyShiftHz          float64        `json:"frequency_shift_hz"`
+	FrequencyConsistency      float64        `json:"frequency_consistency"`
+	Refined                   bool           `json:"refined"`
+	RefinementScore           float64        `json:"refinement_score"`
+	SyncEnergyScore           float64        `json:"sync_energy_score"`
+	PeakRatio                 float64        `json:"peak_ratio"`
+	HardSyncMatches           int            `json:"hard_sync_matches"`
+	MeanToneConfidence        float64        `json:"mean_tone_confidence"`
+	SyncQualityComponent      float64        `json:"sync_quality_component"`
+	ToneQualityComponent      float64        `json:"tone_quality_component"`
+	FrequencyQualityComponent float64        `json:"frequency_quality_component"`
+	FanoQualityComponent      float64        `json:"fano_quality_component"`
+	PayloadQualityComponent   float64        `json:"payload_quality_component"`
+	FECStatus                 string         `json:"fec_status"`
+	FECError                  string         `json:"fec_error,omitempty"`
+	FanoCompleted             bool           `json:"fano_completed"`
+	FanoPathMetric            *int           `json:"fano_path_metric"`
+	FanoMetricPerInputBit     *float64       `json:"fano_metric_per_input_bit"`
+	Message                   *messageReport `json:"message,omitempty"`
 }
 
 type messageReport struct {
@@ -194,13 +203,13 @@ type searchReport struct {
 	DurationSeconds         float64           `json:"duration_seconds"`
 	MinFrequencyHz          float64           `json:"min_frequency_hz"`
 	MaxFrequencyHz          float64           `json:"max_frequency_hz"`
+	MaxCandidates           int               `json:"max_candidates"`
 	FrequencyStepHz         float64           `json:"frequency_step_hz"`
 	CoarseTimeStepMS        int               `json:"coarse_time_step_ms"`
 	TimeOffsetsTried        int               `json:"time_offsets_tried"`
 	FrequencyBins           int               `json:"frequency_bins"`
 	PilotSymbols            int               `json:"pilot_symbols"`
 	RefinedCandidates       int               `json:"refined_candidates"`
-	RefineTopCandidates     int               `json:"refine_top_candidates"`
 	RefineTimeRadiusMS      int               `json:"refine_time_radius_ms"`
 	RefineTimeStepMS        int               `json:"refine_time_step_ms"`
 	RefineFrequencyRadiusHz float64           `json:"refine_frequency_radius_hz"`
@@ -239,13 +248,13 @@ func runSearchWAV(filename string, opts dsp.SearchOptions, jsonOutput bool) erro
 		DurationSeconds:         duration,
 		MinFrequencyHz:          opts.MinCenterHz,
 		MaxFrequencyHz:          opts.MaxCenterHz,
+		MaxCandidates:           opts.MaxCandidates,
 		FrequencyStepHz:         result.FrequencyStepHz,
 		CoarseTimeStepMS:        opts.TimeStepMS,
 		TimeOffsetsTried:        result.TimeOffsetsTried,
 		FrequencyBins:           result.FrequencyBins,
 		PilotSymbols:            result.PilotSymbols,
 		RefinedCandidates:       result.RefinedCandidates,
-		RefineTopCandidates:     opts.RefineTopCandidates,
 		RefineTimeRadiusMS:      opts.RefineTimeRadiusMS,
 		RefineTimeStepMS:        opts.RefineTimeStepMS,
 		RefineFrequencyRadiusHz: opts.RefineFrequencyRadius,
@@ -257,38 +266,55 @@ func runSearchWAV(filename string, opts dsp.SearchOptions, jsonOutput bool) erro
 	}
 	for i, candidate := range result.Candidates {
 		item := candidateReport{
-			Index:              i + 1,
-			SearchRank:         candidate.SearchRank,
-			StartSeconds:       candidate.StartSeconds,
-			StartSample:        candidate.StartSample,
-			CoarseStartSample:  candidate.CoarseStartSample,
-			CenterHz:           candidate.CenterHz,
-			CoarseCenterHz:     candidate.CoarseCenterHz,
-			Refined:            candidate.Refined,
-			RefinementScore:    candidate.RefinementScore,
-			SyncEnergyScore:    candidate.SyncEnergyScore,
-			PeakRatio:          candidate.PeakRatio,
-			HardSyncMatches:    candidate.HardSyncMatches,
-			MeanToneConfidence: candidate.MeanToneConfidence,
-			FECStatus:          "rejected",
+			Index:                i + 1,
+			SearchRank:           candidate.SearchRank,
+			StartSeconds:         candidate.StartSeconds,
+			StartSample:          candidate.StartSample,
+			CoarseStartSample:    candidate.CoarseStartSample,
+			CenterHz:             candidate.CenterHz,
+			CoarseCenterHz:       candidate.CoarseCenterHz,
+			FrequencyShiftHz:     candidate.FrequencyShiftHz,
+			FrequencyConsistency: candidate.FrequencyConsistency,
+			Refined:              candidate.Refined,
+			RefinementScore:      candidate.RefinementScore,
+			SyncEnergyScore:      candidate.SyncEnergyScore,
+			PeakRatio:            candidate.PeakRatio,
+			HardSyncMatches:      candidate.HardSyncMatches,
+			MeanToneConfidence:   candidate.MeanToneConfidence,
+			FECStatus:            "rejected",
 		}
-		message, metric, decodeErr := decodeCandidate(samples, int(inputSampleRate), candidate)
+		decoded, decodeErr := decodeCandidate(samples, int(inputSampleRate), candidate)
+		if decoded.FanoCompleted {
+			metric := decoded.FanoPathMetric
+			metricPerBit := wspr.FanoMetricPerInputBit(metric)
+			item.FanoCompleted = true
+			item.FanoPathMetric = &metric
+			item.FanoMetricPerInputBit = &metricPerBit
+		}
 		if decodeErr != nil {
 			item.FECError = decodeErr.Error()
 		} else {
 			item.FECStatus = "unconfirmed"
-			item.FanoPathMetric = metric
-			item.FanoMetricPerInputBit = wspr.FanoMetricPerInputBit(metric)
 			item.Message = &messageReport{
-				Type:       message.Type,
-				Callsign:   message.Callsign,
-				Locator:    message.Locator,
-				PowerDBm:   message.PowerDBm,
-				CallHash15: message.CallHash15,
+				Type:       decoded.Message.Type,
+				Callsign:   decoded.Message.Callsign,
+				Locator:    decoded.Message.Locator,
+				PowerDBm:   decoded.Message.PowerDBm,
+				CallHash15: decoded.Message.CallHash15,
 			}
 			report.DecodedCount++
 		}
+		setCandidateQuality(&item)
 		report.Candidates = append(report.Candidates, item)
+	}
+	sort.SliceStable(report.Candidates, func(i, j int) bool {
+		if report.Candidates[i].QualityScore == report.Candidates[j].QualityScore {
+			return report.Candidates[i].SearchRank > report.Candidates[j].SearchRank
+		}
+		return report.Candidates[i].QualityScore > report.Candidates[j].QualityScore
+	})
+	for i := range report.Candidates {
+		report.Candidates[i].QualityRank = i + 1
 	}
 
 	if jsonOutput {
@@ -305,29 +331,37 @@ func runSearchWAV(filename string, opts dsp.SearchOptions, jsonOutput bool) erro
 	fmt.Printf("Timing positions:    %d\n", result.TimeOffsetsTried)
 	fmt.Printf("Pilot symbols:       %d\n", result.PilotSymbols)
 	fmt.Printf("Refined candidates:  %d\n", result.RefinedCandidates)
-	fmt.Printf("Refinement:          top %d; time ±%d ms / %d ms; frequency ±%.2f Hz / %.2f Hz (%d pilots)\n",
-		opts.RefineTopCandidates, opts.RefineTimeRadiusMS, opts.RefineTimeStepMS,
+	fmt.Printf("Refinement:          all selected (max %d); time ±%d ms / %d ms; frequency ±%.2f Hz / %.2f Hz (%d pilots)\n",
+		opts.MaxCandidates, opts.RefineTimeRadiusMS, opts.RefineTimeStepMS,
 		opts.RefineFrequencyRadius, opts.RefineFrequencyStep, opts.RefinePilotCount)
 	fmt.Printf("De-duplication:      %.1f Hz / %.1f s\n", opts.DedupFrequencyHz, opts.DedupTimeSeconds)
 	fmt.Printf("Candidates (pre-FEC): %d\n", len(result.Candidates))
 	for _, item := range report.Candidates {
-		fmt.Printf("\nCandidate %d\n", item.Index)
+		fmt.Printf("\nCandidate %d (quality rank %d)\n", item.Index, item.QualityRank)
 		fmt.Printf("  First symbol:      %.3f s (sample %d)\n", item.StartSeconds, item.StartSample)
 		fmt.Printf("  Centre frequency:  %.3f Hz\n", item.CenterHz)
 		if item.Refined {
 			fmt.Printf("  Coarse estimate:   %.3f Hz at sample %d\n", item.CoarseCenterHz, item.CoarseStartSample)
 			fmt.Printf("  Refinement score:  %.4f\n", item.RefinementScore)
 		}
-		fmt.Printf("  Search rank:       %.4f\n", item.SearchRank)
+		fmt.Printf("  Acquisition rank:  %.4f\n", item.SearchRank)
+		fmt.Printf("  Quality score:     %.4f\n", item.QualityScore)
 		fmt.Printf("  Sync energy score: %.4f\n", item.SyncEnergyScore)
+		fmt.Printf("  Frequency support: %.3f\n", item.FrequencyConsistency)
+		fmt.Printf("  Frequency shift:   %+.3f Hz\n", item.FrequencyShiftHz)
 		fmt.Printf("  Peak ratio:        %.2f\n", item.PeakRatio)
 		fmt.Printf("  Hard sync matches: %d/162\n", item.HardSyncMatches)
 		fmt.Printf("  Tone confidence:   %.4f\n", item.MeanToneConfidence)
+		if item.FanoCompleted {
+			fmt.Printf("  Fano path metric:  %d (per input bit %.2f)\n", *item.FanoPathMetric, *item.FanoMetricPerInputBit)
+		} else {
+			fmt.Printf("  Fano path metric:  unavailable\n")
+		}
 		if item.FECStatus != "unconfirmed" {
-			fmt.Printf("  FEC decode:        no valid message (%s)\n", item.FECError)
+			fmt.Printf("  FEC/payload:       rejected (%s)\n", item.FECError)
 			continue
 		}
-		fmt.Printf("  FEC decode:        success (path metric %d; metric/trellis-step %.2f)\n", item.FanoPathMetric, item.FanoMetricPerInputBit)
+		fmt.Printf("  FEC/payload:       valid (awaiting external confirmation)\n")
 		fmt.Printf("  Classification:    UNCONFIRMED (valid FEC/payload; no external reference match)\n")
 		fmt.Printf("  WSPR Type:         %d\n", item.Message.Type)
 		if item.Message.Type == 3 {
@@ -349,10 +383,16 @@ func runSearchWAV(filename string, opts dsp.SearchOptions, jsonOutput bool) erro
 // sequential Fano decoding and WSPR payload validation for one acquired
 // candidate. The acquisition stage remains coarse; candidates whose start or
 // frequency is not sufficiently accurate may fail FEC and need refinement.
-func decodeCandidate(samples []int16, inputSampleRate int, candidate dsp.SearchCandidate) (wspr.DecodedMessage, int, error) {
+type candidateDecodeResult struct {
+	Message        wspr.DecodedMessage
+	FanoPathMetric int
+	FanoCompleted  bool
+}
+
+func decodeCandidate(samples []int16, inputSampleRate int, candidate dsp.SearchCandidate) (candidateDecodeResult, error) {
 	needed := wspr.SymbolCount * samplesPerSymbol
 	if candidate.StartSample < 0 || candidate.StartSample > len(samples) || len(samples)-candidate.StartSample < needed {
-		return wspr.DecodedMessage{}, 0, errors.New("candidate does not contain a complete WSPR window")
+		return candidateDecodeResult{}, errors.New("candidate does not contain a complete WSPR window")
 	}
 	window := samples[candidate.StartSample : candidate.StartSample+needed]
 	interleavedLLR, _, _, err := dsp.Demodulate4FSKSoft(
@@ -363,21 +403,55 @@ func decodeCandidate(samples []int16, inputSampleRate int, candidate dsp.SearchC
 		wspr.SyncSequence(),
 	)
 	if err != nil {
-		return wspr.DecodedMessage{}, 0, fmt.Errorf("soft demodulation: %w", err)
+		return candidateDecodeResult{}, fmt.Errorf("soft demodulation: %w", err)
 	}
 	codeBitLLR, err := wspr.DeinterleaveSoft(interleavedLLR)
 	if err != nil {
-		return wspr.DecodedMessage{}, 0, fmt.Errorf("deinterleave: %w", err)
+		return candidateDecodeResult{}, fmt.Errorf("deinterleave: %w", err)
 	}
 	word, metric, err := wspr.FanoDecodeSoft(codeBitLLR, 0)
 	if err != nil {
-		return wspr.DecodedMessage{}, 0, err
+		return candidateDecodeResult{}, err
 	}
+	decoded := candidateDecodeResult{FanoPathMetric: metric, FanoCompleted: true}
 	message, err := wspr.UnpackWord(word)
 	if err != nil {
-		return wspr.DecodedMessage{}, 0, fmt.Errorf("payload validation: %w", err)
+		return decoded, fmt.Errorf("payload validation: %w", err)
 	}
-	return message, metric, nil
+	decoded.Message = message
+	return decoded, nil
+}
+
+// setCandidateQuality combines four signal measurements and payload validation.
+// This is an ordering heuristic for comparing candidates, not a probability.
+func setCandidateQuality(item *candidateReport) {
+	item.SyncQualityComponent = clamp01((item.SyncEnergyScore - 0.5) / 0.5)
+	item.ToneQualityComponent = clamp01((item.MeanToneConfidence - 0.25) / 0.75)
+	item.FrequencyQualityComponent = clamp01(item.FrequencyConsistency)
+	if item.FanoMetricPerInputBit != nil {
+		// Each input step contains two soft output bits, each capped at 128.
+		item.FanoQualityComponent = clamp01(*item.FanoMetricPerInputBit / 256.0)
+	}
+	if item.FECStatus == "unconfirmed" {
+		// A completed FEC path is not enough: the reconstructed WSPR payload
+		// must also pass the structural Type 1/2/3 checks.
+		item.PayloadQualityComponent = 1
+	}
+	item.QualityScore = 0.20*item.SyncQualityComponent +
+		0.20*item.ToneQualityComponent +
+		0.15*item.FrequencyQualityComponent +
+		0.20*item.FanoQualityComponent +
+		0.25*item.PayloadQualityComponent
+}
+
+func clamp01(value float64) float64 {
+	if value < 0 {
+		return 0
+	}
+	if value > 1 {
+		return 1
+	}
+	return value
 }
 
 type decodeResult struct {
