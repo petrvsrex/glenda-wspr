@@ -52,3 +52,32 @@ func TestNormalizeSpectrumUsesThirtyPercentileNoiseFloor(t *testing.T) {
 		}
 	}
 }
+
+func TestComputePowerSpectrogramMatchesAverageSpectrum(t *testing.T) {
+	baseband := make([]complex64, 2048)
+	for i := range baseband {
+		angle := 2 * math.Pi * 13 * float64(i) / 512
+		baseband[i] = complex(float32(math.Cos(angle)), float32(math.Sin(angle)*0.25))
+	}
+
+	spectrogram, err := ComputePowerSpectrogram(baseband)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spectrogram.FrameCount() != 15 {
+		t.Fatalf("got %d frames, want 15", spectrogram.FrameCount())
+	}
+	averaged, err := AveragePowerSpectrum(baseband)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for bin := 0; bin < wsprdSpectrumFFTSize; bin++ {
+		var want float32
+		for frame := 0; frame < spectrogram.frames; frame++ {
+			want += spectrogram.power[bin*spectrogram.frames+frame]
+		}
+		if averaged[bin] != float64(want) {
+			t.Fatalf("average spectrum bin %d = %.6f, spectrogram sum %.6f", bin, averaged[bin], want)
+		}
+	}
+}

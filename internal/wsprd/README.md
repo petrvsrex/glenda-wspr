@@ -59,3 +59,31 @@ limited to 200 as in the upstream implementation.
 
 This stage only finds and ranks spectral peaks. A peak is not yet a WSPR
 message. Timing, frequency and drift synchronization are the next stage.
+
+
+## Stage 3: coarse synchronization
+
+`ComputePowerSpectrogram` retains the 512-bin power spectrum for every FFT
+frame rather than only the average spectrum. This is the time/frequency matrix
+(`ps[512][nffts]`) used by the upstream coarse synchronization search. The
+average-spectrum path now sums this same matrix, so candidate acquisition and
+synchronization consume one consistent set of FFT frames. The 512-point sine
+window uses the upstream coefficient `sin(0.006135923*j)`.
+
+`FindCoarseSync` evaluates each candidate over the upstream coarse grid:
+
+- three adjacent centre-frequency bins (`if0-1` through `if0+1`);
+- 32 half-symbol frame offsets (`k0=-10` through `k0=21`);
+- integer linear drift from `-MaxDriftHz` through `+MaxDriftHz`, defaulting to
+  4 Hz;
+- the 162-bit protocol sync vector and the four tone-bin groups at offsets
+  `-3`, `-1`, `+1`, and `+3`.
+
+The returned `CoarseSync` reports the best coarse frequency offset, start
+sample offset, time offset relative to wsprd's nominal two-second start, drift,
+sync metric, and number of usable symbols. Results stay in candidate order;
+no deduplication, fine synchronization, threshold rejection, or demodulation is
+performed yet. Samples falling outside the available spectrogram are skipped
+safely, allowing partial synchronization near recording boundaries.
+
+The candidate SNR correction is 26.5 dB, matching the current wsprd source.

@@ -30,41 +30,16 @@ type Spectrum struct {
 // matching wsprd's fixed-size working buffer at the end of the recording.
 func AveragePowerSpectrum(baseband []complex64) ([wsprdSpectrumFFTSize]float64, error) {
 	var averaged [wsprdSpectrumFFTSize]float64
-	if len(baseband) < wsprdSpectrumFFTSize {
-		return averaged, errors.New("at least 512 baseband samples are required")
-	}
-	fftCount := 4*(len(baseband)/wsprdSpectrumFFTSize) - 1
-	if fftCount < 1 {
-		return averaged, errors.New("not enough baseband samples for spectrum averaging")
-	}
-	plan, err := newMixedFFTPlan(wsprdSpectrumFFTSize)
+	spectrogram, err := ComputePowerSpectrogram(baseband)
 	if err != nil {
 		return averaged, err
 	}
-	windowed := make([]complex64, wsprdSpectrumFFTSize)
-	transformed := make([]complex64, wsprdSpectrumFFTSize)
-	work := make([]complex64, wsprdSpectrumFFTSize)
-	for frame := 0; frame < fftCount; frame++ {
-		start := frame * wsprdSpectrumHop
-		for j := 0; j < wsprdSpectrumFFTSize; j++ {
-			index := start + j
-			if index >= len(baseband) {
-				windowed[j] = 0
-				continue
-			}
-			window := float32(math.Sin(0.006147931 * float64(j)))
-			windowed[j] = baseband[index] * complex(window, 0)
+	for bin := 0; bin < wsprdSpectrumFFTSize; bin++ {
+		var sum float32
+		for frame := 0; frame < spectrogram.frames; frame++ {
+			sum += spectrogram.power[bin*spectrogram.frames+frame]
 		}
-		plan.transformInto(transformed, work, windowed, 0, 1, false)
-		for j := 0; j < wsprdSpectrumFFTSize; j++ {
-			shifted := j + wsprdSpectrumFFTSize/2
-			if shifted >= wsprdSpectrumFFTSize {
-				shifted -= wsprdSpectrumFFTSize
-			}
-			value := transformed[shifted]
-			realPart, imagPart := float64(real(value)), float64(imag(value))
-			averaged[j] += realPart*realPart + imagPart*imagPart
-		}
+		averaged[bin] = float64(sum)
 	}
 	return averaged, nil
 }
