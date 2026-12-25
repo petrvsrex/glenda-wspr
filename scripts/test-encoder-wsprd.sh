@@ -35,6 +35,9 @@ echo
 echo "== Type 1 162-symbol reference-vector test =="
 go test ./internal/wspr -run '^TestEncodeType1KnownVector$' -count=1 -v
 echo
+echo "== Type 3 independent callsign-hash reference tests =="
+go test ./internal/wspr -run '^(TestType3CallsignHashKnownVectors|TestType3CallsignHashNormalization|TestPackType3UsesReferenceCallsignHash)$' -count=1 -v
+echo
 echo "== Independent WSJT-X decode tests =="
 echo "Decoder: $WSPR_DECODER"
 echo "Dial frequency: $WSPR_DIAL_MHZ MHz"

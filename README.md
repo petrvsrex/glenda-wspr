@@ -107,6 +107,14 @@ placeholder.
 
 ## Encoder tests
 
+Type 3 callsign-hash golden vectors are stored in
+`internal/wspr/testdata/type3_hash_vectors.json`. They were generated independently with a standalone C reference harness
+matching the `nhash()` implementation shipped with WSJT-X 2.7.0
+(`lib/wsprd/nhash.c`), using the WSPR seed 146 and the low 15 bits of the
+result. The tests cover ordinary and compound callsigns, normalization, and
+placement of the reference hash in the Type 3 payload. The reference source is
+available at <https://sources.debian.org/src/wsjtx/2.7.0~rc6%2Bdfsg-1~bpo12%2B1/lib/wsprd/nhash.c/>.
+
 Run all Go tests, including the exact Type 1 symbol vector and Type 2/3
 packing/hash tests:
 

@@ -1,0 +1,19 @@
+{
+  "source": "WSJT-X 2.7.0 nhash.c reference implementation (lib/wsprd)",
+  "source_url": "https://sources.debian.org/src/wsjtx/2.7.0~rc6%2Bdfsg-1~bpo12%2B1/lib/wsprd/nhash.c/",
+  "algorithm": "Bob Jenkins lookup3/nhash, ASCII input bytes, initial value 146, low 15 bits",
+  "seed": 146,
+  "vectors": [
+    {"callsign": "K9AN", "hash15": 27513},
+    {"callsign": "K1ABC", "hash15": 6521},
+    {"callsign": "PD2K", "hash15": 13664},
+    {"callsign": "W1AW", "hash15": 5970},
+    {"callsign": "PJ4/K1ABC", "hash15": 19735},
+    {"callsign": "K1ABC/P", "hash15": 12544},
+    {"callsign": "K1ABC/12", "hash15": 5418},
+    {"callsign": "K1ABC/QRP", "hash15": 20647},
+    {"callsign": "DL1ABC", "hash15": 23390},
+    {"callsign": "G4XYZ", "hash15": 27086},
+    {"callsign": "ABCDEFGHIJKL", "hash15": 9624}
+  ]
+}
