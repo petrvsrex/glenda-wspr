@@ -1,2 +1,7 @@
 /glenda-wspr
 *.wav
+ALL_WSPR.TXT
+hashtable.txt
+wspr_spots.txt
+wspr_timer.out
+wspr_wisdom.dat
