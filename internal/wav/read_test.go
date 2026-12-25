@@ -55,6 +55,79 @@ func TestReadPCM16SkipsUnknownChunk(t *testing.T) {
 	}
 }
 
+func TestReadPCM16AcceptsFinalOddChunkPadOutsideRIFFSize(t *testing.T) {
+	var original bytes.Buffer
+	wantSamples := []int16{123, -456, 789}
+	if err := WritePCM16(&original, 12000, wantSamples); err != nil {
+		t.Fatal(err)
+	}
+
+	// Append a final LIST chunk with an odd-sized payload and its physical
+	// pad byte. Model recorders that include the pad in the file but omit it
+	// from the RIFF size field.
+	listChunk := make([]byte, 8+129+1)
+	copy(listChunk[0:4], "LIST")
+	binary.LittleEndian.PutUint32(listChunk[4:8], 129)
+	for i := 0; i < 129; i++ {
+		listChunk[8+i] = byte(i)
+	}
+	listChunk[len(listChunk)-1] = 0
+
+	wav := append(append([]byte(nil), original.Bytes()...), listChunk...)
+	// Correct RIFF size would be len(wav)-8. Deliberately omit the final
+	// one-byte chunk pad from the declared size, as in the field recording.
+	binary.LittleEndian.PutUint32(wav[4:8], uint32(len(wav)-9))
+
+	rate, gotSamples, err := ReadPCM16(bytes.NewReader(wav))
+	if err != nil {
+		t.Fatalf("ReadPCM16 rejected terminal pad compatibility case: %v", err)
+	}
+	if rate != 12000 {
+		t.Fatalf("sample rate = %d, want 12000", rate)
+	}
+	if len(gotSamples) != len(wantSamples) {
+		t.Fatalf("sample count = %d, want %d", len(gotSamples), len(wantSamples))
+	}
+	for i := range wantSamples {
+		if gotSamples[i] != wantSamples[i] {
+			t.Errorf("sample %d = %d, want %d", i, gotSamples[i], wantSamples[i])
+		}
+	}
+}
+
+func TestReadPCM16RejectsExtraBytesAfterTerminalPad(t *testing.T) {
+	var original bytes.Buffer
+	if err := WritePCM16(&original, 12000, []int16{1, 2}); err != nil {
+		t.Fatal(err)
+	}
+	listChunk := make([]byte, 8+3+1)
+	copy(listChunk[0:4], "LIST")
+	binary.LittleEndian.PutUint32(listChunk[4:8], 3)
+	wav := append(append([]byte(nil), original.Bytes()...), listChunk...)
+	wav = append(wav, 0xAA) // An unrelated byte after the pad must not be accepted.
+	binary.LittleEndian.PutUint32(wav[4:8], uint32(len(wav)-10))
+
+	if _, _, err := ReadPCM16(bytes.NewReader(wav)); err == nil {
+		t.Fatal("expected extra data after terminal pad to be rejected")
+	}
+}
+
+func TestReadPCM16RejectsMissingFinalOddChunkPad(t *testing.T) {
+	var original bytes.Buffer
+	if err := WritePCM16(&original, 12000, []int16{1, 2}); err != nil {
+		t.Fatal(err)
+	}
+	listChunk := make([]byte, 8+3) // Deliberately omit the required pad byte.
+	copy(listChunk[0:4], "LIST")
+	binary.LittleEndian.PutUint32(listChunk[4:8], 3)
+	wav := append(append([]byte(nil), original.Bytes()...), listChunk...)
+	binary.LittleEndian.PutUint32(wav[4:8], uint32(len(wav)-8))
+
+	if _, _, err := ReadPCM16(bytes.NewReader(wav)); err == nil {
+		t.Fatal("expected missing terminal pad to be rejected")
+	}
+}
+
 func TestReadPCM16RejectsInvalidFiles(t *testing.T) {
 	cases := []struct {
 		name string

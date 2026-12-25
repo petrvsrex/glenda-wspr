@@ -22,9 +22,17 @@ interleaving, synchronisation and 4-FSK modulation pipeline.
 - [x] RIFF/WAVE PCM16 mono reader (initial supported subset)
 - [x] Symbol-synchronous 4-FSK hard-decision demodulation
 - [x] WSPR synchronisation-bit match score
-- [ ] Automatic signal timing and frequency acquisition
-- [ ] Soft-decision demodulation and Fano/FEC message decoding
-- [ ] Type 1/2/3 message unpacking on receive
+- [x] Coarse automatic timing search over complete WAV recordings
+- [x] Coarse centre-frequency search (default 1300..1700 Hz)
+- [x] Multi-frequency candidate reporting from the sync pattern
+- [x] Soft-decision 4-FSK demodulation using known WSPR sync bits
+- [x] Soft-bit deinterleaving
+- [x] K=32, rate-1/2 Fano sequential decoding with a bounded cycle budget
+- [x] Type 1/2/3 payload unpacking and structural validation
+- [x] Local fine timing/frequency refinement around top candidates
+- [x] Candidate de-duplication and normalized Fano path-metric reporting
+- [ ] Wide-range frequency drift correction
+- [ ] Multi-pass decoding and strong-signal subtraction
 - [ ] Live audio, CAT and PTT
 
 This is an early development version. Validate generated WAV files with
@@ -88,13 +96,33 @@ seconds. The centre audio frequency can also be overridden:
 ./glenda-wspr decode -input recording.wav -offset 2.0 -tone 1500
 ```
 
-The current `decode` command is deliberately an early receive-chain stage,
-not a complete WSPR message decoder. It currently requires mono PCM16 WAV at
-12,000 samples/second, an exact 162-symbol window, known centre audio
-frequency, and symbol alignment. It reports the 162 hard decisions and how
-many synchronisation bits match. It does not yet search for signal timing or
-frequency, decode FEC, or recover callsigns/locators/power. A clean WAV emitted
-by `glenda-wspr encode` is the intended first test input.
+The initial `decode` mode demodulates one symbol-aligned 162-symbol window
+when the centre frequency and start offset are known. The `-search` mode scans
+the WAV for coarse WSPR candidates, using the known sync pattern and a
+frequency range (default 1300..1700 Hz) with a 0.7324 Hz search grid. It tests
+coarse start offsets every 100 ms by default, locally refines the highest-ranked
+candidates around their timing and frequency estimates, then applies
+soft-decision demodulation, inverse interleaving, Fano sequential decoding and
+Type 1/2/3 payload validation to each retained candidate. Candidates that do not produce
+a structurally valid 50-bit payload are not reported as decoded messages.
+
+Example for a real recording:
+
+```sh
+./glenda-wspr decode -input testwavs/170821_1642.wav -search
+```
+
+This is an early WSPR decoder, not yet a full-strength replacement for
+WSJT-X. Acquisition is still coarse: it uses 24 sync symbols, a 100 ms timing
+step and a 0.7324 Hz frequency grid by default. The top candidates receive a
+local refinement (default ±50 ms / ±0.4 Hz) using 24 sync symbols, followed by
+full 162-symbol sync verification. Candidate duplicates are suppressed using
+time and frequency proximity. Candidates are then decoded with soft decisions
+and a bounded Fano search. There is not yet wide-range drift correction,
+multi-pass decoding or successive interference cancellation. Some real signals may therefore be
+missed until those stages are implemented. Input must be mono PCM16 WAV at
+12,000 samples/second. The Fano search has a finite work budget to keep runtimes
+bounded on slower targets such as Plan 9/9front systems.
 
 Use `-type 1`, `-type 2` or `-type 3` to select a format explicitly. The
 default `-type auto` chooses Type 3 for a six-character locator, Type 2 for a
@@ -156,8 +184,8 @@ On macOS with WSJT-X installed, run the offline end-to-end matrix. It asks
 ./scripts/test-encoder-wsprd.sh
 ```
 
-Run the first receive-chain smoke test (generates a local WAV and checks that
-all 162 symbols are demodulated with a full synchronisation match):
+Run the receive-chain smoke test. It checks aligned symbol demodulation and
+the automatic timing/frequency search on a generated WAV:
 
 ```sh
 ./scripts/test-decoder-symbols.sh
@@ -169,7 +197,9 @@ WSPR dial frequency is 14.0956 MHz; override it with `WSPR_DIAL_MHZ` if needed.
 These tests do not transmit RF. For Type 3, a decoder without a previously
 learned callsign hash may show an unknown-call placeholder; the test checks
 the decoded six-character locator and power instead. The separate
-`test-decoder-symbols.sh` does not require WSJT-X.
+`test-decoder-symbols.sh` does not require WSJT-X. It exercises only synthetic
+signals; use the local Zenodo recordings in `testwavs/` for real-world search
+experiments (keep those WAV files out of Git).
 
 Type 1 callsign validation checks the six-character WSPR field layout. Type 2
 accepts supported compound-call forms only; it does not check whether a
@@ -188,3 +218,54 @@ The encoder creates audio files and the experimental decoder analyzes WAV
 files. The program does not key a transmitter or check band plans, station
 privileges, RF output power, duty cycle, or local operating rules. Review the
 WAV file and your station configuration before using it on air.
+
+## Decoder refinement and benchmark
+
+The `-search` decoder now performs a bounded local refinement around the top
+coarse candidates. Defaults are a 50 ms timing radius with 25 ms steps and a
+0.4 Hz frequency radius with 0.2 Hz steps. Refinement uses 24 sync symbols
+for its local score, then verifies each retained candidate against all 162
+sync symbols. Candidate de-duplication defaults to 4.5 Hz and 2 seconds so
+nearby FFT-bin aliases are merged without merging a later WSPR slot.
+
+The Fano path metric is also reported as a value per convolutional input
+step (81 trellis steps for WSPR). This is a relative diagnostic for runs using
+the same decoder and LLR scaling; it is not a probability or a standalone
+accept/reject threshold. A structurally valid FEC result is labelled
+`UNCONFIRMED` until it is matched with an independent reference.
+
+For machine-readable output, use:
+
+```sh
+./glenda-wspr decode -input testwavs/170821_1642.wav -search -json
+```
+
+The benchmark runner compares decoded messages with precomputed `wsprd`
+reference logs. Keep the original WAV recordings locally in `testwavs/` and
+commit the small reference text files under `testdata/reference/`:
+
+```sh
+./scripts/benchmark-decoder.sh
+```
+
+Optional directories can be supplied explicitly:
+
+```sh
+./scripts/benchmark-decoder.sh testwavs testdata/reference
+```
+
+The benchmark requires Python 3 but no third-party Python packages. It uses
+the 14.0956 MHz dial-frequency reference by default; override it with
+`WSPR_DIAL_MHZ` (for example `WSPR_DIAL_MHZ=14.0956`).
+The default frequency matching tolerance is 5 Hz and can be changed with
+`WSPR_BENCH_FREQ_TOLERANCE_HZ`. Set `WSPR_BENCH_OUTPUT=benchmark.json` to save
+a detailed JSON report. Reference matches are called `confirmed` only in the
+context of this dataset comparison. Glenda-only decodes are reported as
+unmatched, not automatically classified as false positives, because the
+reference decoder may itself miss weak or unusual signals.
+
+Test the benchmark parser and matching logic with:
+
+```sh
+python3 scripts/test-benchmark-decoder.py
+```

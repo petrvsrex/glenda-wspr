@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/petrvsrex/glenda-wspr/internal/dsp"
 	"github.com/petrvsrex/glenda-wspr/internal/wav"
 	"github.com/petrvsrex/glenda-wspr/internal/wspr"
 )
@@ -107,6 +108,29 @@ func TestDecodeWAVAlignedEncoderOutput(t *testing.T) {
 	}
 	if got.MeanConfidence < 0.90 {
 		t.Errorf("mean confidence = %.4f, want >= 0.90", got.MeanConfidence)
+	}
+}
+
+func TestDecodeCandidateFanoPayload(t *testing.T) {
+	wantWord, err := wspr.PackType1("PD2K", "JO21", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	symbols := wspr.EncodeWord(wantWord)
+	payload := modulate(symbols, defaultCenterToneHz, defaultAmplitude)
+	startSample := 2 * sampleRate
+	samples := make([]int16, startSample+len(payload))
+	copy(samples[startSample:], payload)
+
+	message, _, err := decodeCandidate(samples, sampleRate, dsp.SearchCandidate{
+		StartSample: startSample,
+		CenterHz:    defaultCenterToneHz,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if message.Type != 1 || message.Callsign != "PD2K" || message.Locator != "JO21" || message.PowerDBm != 10 {
+		t.Fatalf("decoded message = %+v, want PD2K JO21 10 Type 1", message)
 	}
 }
 

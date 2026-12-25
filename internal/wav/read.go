@@ -49,6 +49,7 @@ func ReadPCM16(r io.Reader) (uint32, []int16, error) {
 	var formatFound bool
 	var pcmData []byte
 	var dataFound bool
+	var terminalPadOutsideRIFF bool
 
 	offset := uint64(12)
 	for offset+8 <= riffEnd {
@@ -88,11 +89,22 @@ func ReadPCM16(r io.Reader) (uint32, []int16, error) {
 			next++ // RIFF chunks with odd sizes have one pad byte.
 		}
 		if next > riffEnd {
-			return 0, nil, errors.New("WAV chunk padding exceeds RIFF boundary")
+			// Some recorders write the final odd-sized RIFF chunk's required
+			// pad byte to the file, but omit that byte from the RIFF size field.
+			// Accept only this precise terminal case: the chunk data ends at
+			// riffEnd, exactly one physical pad byte follows, and that byte is
+			// the final byte in the file. Do not forgive arbitrary trailing data.
+			terminalPadOutsideRIFF = chunkSize&1 != 0 &&
+				bodyEnd == riffEnd &&
+				next == riffEnd+1 &&
+				uint64(len(data)) == next
+			if !terminalPadOutsideRIFF {
+				return 0, nil, errors.New("WAV chunk padding exceeds RIFF boundary")
+			}
 		}
 		offset = next
 	}
-	if offset != riffEnd {
+	if offset != riffEnd && !terminalPadOutsideRIFF {
 		return 0, nil, errors.New("WAV contains an incomplete trailing chunk header")
 	}
 

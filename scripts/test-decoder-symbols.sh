@@ -31,4 +31,14 @@ printf '%s\n' "$OUTPUT" | grep -q 'Sync-bit matches:    162/162'
 printf '%s\n' "$OUTPUT" | grep -q 'Demodulated symbols: 162'
 
 echo
-echo "PASS: all 162 symbols demodulated with 162/162 sync-bit matches"
+echo "== Automatic timing/frequency search =="
+SEARCH_OUTPUT=$("$TMP/glenda-wspr" decode -input "$TMP/decode-test.wav" -search)
+printf '%s\n' "$SEARCH_OUTPUT"
+printf '%s\n' "$SEARCH_OUTPUT" | grep -q 'Candidates (pre-FEC): 1'
+printf '%s\n' "$SEARCH_OUTPUT" | grep -q 'Centre frequency:  1500.'
+printf '%s\n' "$SEARCH_OUTPUT" | grep -q 'FEC decode:        success'
+printf '%s\n' "$SEARCH_OUTPUT" | grep -q 'Callsign:          PD2K'
+printf '%s\n' "$SEARCH_OUTPUT" | grep -q 'Locator:           JO21'
+
+echo
+echo "PASS: soft demodulation, Fano FEC decoding and automatic WSPR search"

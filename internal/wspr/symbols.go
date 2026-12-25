@@ -46,3 +46,9 @@ func SyncBitMatches(symbols []byte) (int, error) {
 	}
 	return matches, nil
 }
+
+// SyncSequence returns a copy of the 162 WSPR synchronisation bits. The
+// sequence is used by receive-side acquisition before FEC decoding.
+func SyncSequence() [SymbolCount]byte {
+	return syncVector
+}
