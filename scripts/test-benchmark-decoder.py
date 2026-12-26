@@ -118,6 +118,17 @@ class BenchmarkParserTests(unittest.TestCase):
             "reference_missed": 3,
             "glenda_unmatched": 0,
             "elapsed_seconds": 1.25,
+            "decoder_config": {
+                "max_candidates": 200,
+                "max_fine_candidates": 200,
+                "max_passes": 3,
+                "wideband": True,
+                "more_candidates": False,
+                "block_sizes": [1, 2, 3],
+                "jitter_offsets": [0, -8, 8, -16, 16],
+                "symbol_factor": 50.0,
+                "bit_metric": False,
+            },
             "passes": [{
                 "pass": 0,
                 "coarse_max_drift_hz": 4,
@@ -163,6 +174,8 @@ class BenchmarkParserTests(unittest.TestCase):
         self.assertEqual(run["totals"]["pass_totals"][0]["coarse_max_drift_hz"], 4)
         self.assertEqual(run["totals"]["pass_totals"][0]["block_decode_trials"], 5)
         self.assertEqual(run["totals"]["pass_totals"][0]["fec_decoded"], 1)
+        self.assertEqual(run["totals"]["decoder_configurations"][0]["max_fine_candidates"], 200)
+        self.assertEqual(run["totals"]["decoder_configurations"][0]["jitter_offsets"], [0, -8, 8, -16, 16])
 
 
     def test_run_one_retains_measurements_for_matched_and_rejected_candidates(self):
