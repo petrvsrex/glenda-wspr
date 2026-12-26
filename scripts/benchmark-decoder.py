@@ -538,13 +538,16 @@ def main(argv=None):
     for decoder_name, runs in decoder_runs.items():
         print("\n== {} candidate-limit comparison ==".format(decoder_name))
         limit_label = "fine limit" if decoder_name == "wsprd" else "limit"
-        print("{:<10}  candidates  refined  valid  matched  missed  coverage  elapsed".format(limit_label))
+        print("{:<10}  candidates  refined  valid  matched  extra  indep  missed  coverage  elapsed".format(limit_label))
         for run in runs:
             totals = run["totals"]
+            classes = totals["classification_counts"]
             coverage = run["reference_coverage_percent"]
-            print("{:>10}  {:>10}  {:>7}  {:>5}  {:>7}  {:>6}  {:>7}  {:>7.1f}s".format(
+            print("{:>10}  {:>10}  {:>7}  {:>5}  {:>7}  {:>5}  {:>5}  {:>6}  {:>7}  {:>7.1f}s".format(
                 run["max_candidates"], totals["candidate_count"], totals["refined_candidates"],
-                totals["glenda_valid_payloads"], totals["confirmed_matches"], totals["reference_missed"],
+                totals["glenda_valid_payloads"], totals["confirmed_matches"],
+                classes["extra_unique_unverified"], classes["extra_independently_confirmed"],
+                totals["reference_missed"],
                 "n/a" if coverage is None else "{:.1f}%".format(coverage), totals["elapsed_seconds"],
             ))
             comparison = run.get("comparison_to_first_limit")
