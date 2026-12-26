@@ -1,5 +1,6 @@
 #!/bin/sh
 # Compare Glenda-WSPR against precomputed WSJT-X reference logs.
+# Set WSPR_BENCH_DECODER=legacy|wsprd|both; default is legacy.
 # Usage: scripts/benchmark-decoder.sh [wav-directory] [reference-directory]
 set -eu
 
@@ -21,6 +22,7 @@ if [ ! -x "$GLENDA_WSPR" ]; then
 fi
 
 set -- \
+    --decoder "${WSPR_BENCH_DECODER:-legacy}" \
     --glenda "$GLENDA_WSPR" \
     --wav-dir "$WAV_DIR" \
     --reference-dir "$REFERENCE_DIR" \

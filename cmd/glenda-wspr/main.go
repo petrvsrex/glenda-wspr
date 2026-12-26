@@ -61,25 +61,27 @@ func usage(w io.Writer) {
 
 Usage:
   glenda-wspr encode -call CALL -power DBM [-type auto|1|2|3] [-grid GRID] [-output FILE]
-  glenda-wspr decode -input FILE [-tone HZ] [-offset SECONDS]
-  glenda-wspr decode -input FILE -search [-min-frequency HZ] [-max-frequency HZ] [-time-step-ms N] [-json]
+  glenda-wspr decode -input FILE [-decoder wsprd|legacy|compare] [-json]
+  glenda-wspr decode -input FILE -decoder legacy -search [legacy search options]
   glenda-wspr version
 
 Commands:
   encode    Encode a WSPR Type 1, Type 2 or Type 3 message to a mono PCM WAV file
-  decode    Demodulate an aligned WAV or search it for WSPR signal candidates
+  decode    Decode a WSPR WAV using the native wsprd port or legacy comparison decoder
   version   Print version information
 
 Use "glenda-wspr encode -help" or "glenda-wspr decode -help" for command options.
 `, version)
 }
 
-// runDecode supports symbol-aligned hard demodulation and coarse
-// timing/frequency acquisition followed by soft-decision FEC decoding.
+// runDecode selects the native wsprd receive chain, the previous experimental
+// decoder, or both for a side-by-side comparison. The legacy implementation
+// remains the default until real-recording benchmark parity is established.
 func runDecode(args []string) error {
 	fs := flag.NewFlagSet("decode", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	input := fs.String("input", "", "input WAV file (mono PCM16, 12000 Hz)")
+	decoder := fs.String("decoder", "legacy", "decoder implementation: legacy, wsprd, or compare (default legacy during validation)")
 	tone := fs.Float64("tone", defaultCenterToneHz, "centre audio frequency in Hz (default 1500; used without -search)")
 	offset := fs.Float64("offset", 0, "seconds from start of WAV to first WSPR symbol (default 0; used without -search)")
 	search := fs.Bool("search", false, "scan the complete WAV for WSPR candidates")
@@ -87,7 +89,7 @@ func runDecode(args []string) error {
 	maxFrequency := fs.Float64("max-frequency", 1700, "maximum centre audio frequency for -search (Hz)")
 	timeStep := fs.Int("time-step-ms", 100, "coarse timing-search step for -search (milliseconds)")
 	maxCandidates := fs.Int("max-candidates", 24, "maximum candidates to acquire, refine and decode (1..200)")
-	jsonOutput := fs.Bool("json", false, "emit machine-readable JSON (requires -search)")
+	jsonOutput := fs.Bool("json", false, "emit machine-readable JSON (legacy aligned mode does not support JSON)")
 	refineTimeRadius := fs.Int("refine-time-radius-ms", 50, "local timing refinement radius (milliseconds)")
 	refineTimeStep := fs.Int("refine-time-step-ms", 25, "local timing refinement step (milliseconds)")
 	refineFrequencyRadius := fs.Float64("refine-frequency-radius-hz", 0.4, "local frequency refinement radius (Hz)")
@@ -95,10 +97,20 @@ func runDecode(args []string) error {
 	refinePilots := fs.Int("refine-pilots", 24, "number of known sync symbols used during local refinement")
 	dedupFrequency := fs.Float64("dedup-frequency-hz", 4.5, "frequency separation below which candidates may be duplicates")
 	dedupTimeMS := fs.Int("dedup-time-ms", 2000, "time separation below which candidates may be duplicates (milliseconds)")
+	wsprdCandidates := fs.Int("wsprd-candidates", 200, "maximum spectral candidates acquired by the native wsprd decoder (1..200)")
+	wsprdFineCandidates := fs.Int("wsprd-max-fine-candidates", 24, "maximum candidates receiving fine synchronization per pass (1..200)")
+	wsprdPasses := fs.Int("wsprd-passes", 3, "maximum native wsprd decode passes (1..5)")
+	wsprdWideband := fs.Bool("wsprd-wideband", false, "use the wider +/-150 Hz native wsprd acquisition range")
+	wsprdMoreCandidates := fs.Bool("wsprd-more-candidates", false, "enable wsprd's additional every-third-bin candidate acquisition")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), `Usage:
-  glenda-wspr decode -input FILE [-tone HZ] [-offset SECONDS]
-  glenda-wspr decode -input FILE -search [-min-frequency HZ] [-max-frequency HZ] [-time-step-ms N] [-json]
+  glenda-wspr decode -input FILE [-decoder wsprd|legacy|compare] [-json]
+  glenda-wspr decode -input FILE -decoder legacy -search [legacy search options]
+
+Decoder selection:
+  wsprd     Native Go port of the WSJT-X receive chain; searches the recording automatically.
+  legacy    Previous experimental decoder; default during real-recording validation.
+  compare   Run legacy search and native wsprd on the same WAV; -json emits one combined report.
 
 Options:
 `)
@@ -116,6 +128,76 @@ Options:
 	if strings.TrimSpace(*input) == "" {
 		return errors.New("-input is required; see -help")
 	}
+	if *decoder != "legacy" && *decoder != "wsprd" && *decoder != "compare" {
+		return errors.New("-decoder must be legacy, wsprd, or compare")
+	}
+
+	if *decoder == "wsprd" || *decoder == "compare" {
+		if *tone != defaultCenterToneHz {
+			return fmt.Errorf("the native wsprd decoder uses a fixed %.0f Hz channel centre; -tone is only supported by the legacy decoder", defaultCenterToneHz)
+		}
+		if *offset != 0 {
+			return errors.New("the native wsprd decoder searches the complete recording; -offset is only supported by the legacy decoder")
+		}
+		if *search && *decoder == "wsprd" {
+			return errors.New("the native wsprd decoder searches automatically; omit -search")
+		}
+	}
+
+	if *decoder == "wsprd" {
+		options, err := makeWSPRDecoderOptions(*wsprdCandidates, *wsprdFineCandidates, *wsprdPasses, *wsprdWideband, *wsprdMoreCandidates)
+		if err != nil {
+			return err
+		}
+		report, err := buildWSPRDecoderReport(*input, options)
+		if err != nil {
+			return err
+		}
+		return writeWSPRDecoderReport(report, *jsonOutput)
+	}
+
+	if *decoder == "compare" {
+		if *dedupTimeMS <= 0 {
+			return errors.New("-dedup-time-ms must be positive")
+		}
+		legacyOptions := dsp.DefaultSearchOptions()
+		legacyOptions.MinCenterHz = *minFrequency
+		legacyOptions.MaxCenterHz = *maxFrequency
+		legacyOptions.TimeStepMS = *timeStep
+		legacyOptions.MaxCandidates = *maxCandidates
+		legacyOptions.RefineTimeRadiusMS = *refineTimeRadius
+		legacyOptions.RefineTimeStepMS = *refineTimeStep
+		legacyOptions.RefineFrequencyRadius = *refineFrequencyRadius
+		legacyOptions.RefineFrequencyStep = *refineFrequencyStep
+		legacyOptions.RefinePilotCount = *refinePilots
+		legacyOptions.DedupFrequencyHz = *dedupFrequency
+		legacyOptions.DedupTimeSeconds = float64(*dedupTimeMS) / 1000
+		legacyReport, err := buildLegacySearchReport(*input, legacyOptions)
+		if err != nil {
+			return err
+		}
+		wsprdOptions, err := makeWSPRDecoderOptions(*wsprdCandidates, *wsprdFineCandidates, *wsprdPasses, *wsprdWideband, *wsprdMoreCandidates)
+		if err != nil {
+			return err
+		}
+		wsprdReport, err := buildWSPRDecoderReport(*input, wsprdOptions)
+		if err != nil {
+			return err
+		}
+		comparison := decoderComparisonReport{Decoder: "compare", Input: *input, Legacy: legacyReport, WSPR: wsprdReport}
+		if *jsonOutput {
+			encoder := json.NewEncoder(os.Stdout)
+			encoder.SetIndent("", "  ")
+			return encoder.Encode(comparison)
+		}
+		fmt.Println("=== Legacy experimental decoder ===")
+		if err := writeLegacySearchReport(legacyReport, false); err != nil {
+			return err
+		}
+		fmt.Println("\n=== Native wsprd decoder ===")
+		return writeWSPRDecoderReport(wsprdReport, false)
+	}
+
 	if *search {
 		if *dedupTimeMS <= 0 {
 			return errors.New("-dedup-time-ms must be positive")
@@ -222,30 +304,37 @@ type searchReport struct {
 }
 
 func runSearchWAV(filename string, opts dsp.SearchOptions, jsonOutput bool) error {
+	report, err := buildLegacySearchReport(filename, opts)
+	if err != nil {
+		return err
+	}
+	return writeLegacySearchReport(report, jsonOutput)
+}
+
+func buildLegacySearchReport(filename string, opts dsp.SearchOptions) (searchReport, error) {
 	file, err := os.Open(filename)
 	if err != nil {
-		return fmt.Errorf("open %q: %w", filename, err)
+		return searchReport{}, fmt.Errorf("open %q: %w", filename, err)
 	}
 	inputSampleRate, samples, readErr := wav.ReadPCM16(file)
 	closeErr := file.Close()
 	if readErr != nil {
-		return readErr
+		return searchReport{}, readErr
 	}
 	if closeErr != nil {
-		return fmt.Errorf("close %q: %w", filename, closeErr)
+		return searchReport{}, fmt.Errorf("close %q: %w", filename, closeErr)
 	}
 	if inputSampleRate != sampleRate {
-		return fmt.Errorf("unsupported WAV sample rate %d Hz: decoder currently requires %d Hz", inputSampleRate, sampleRate)
+		return searchReport{}, fmt.Errorf("unsupported WAV sample rate %d Hz: decoder currently requires %d Hz", inputSampleRate, sampleRate)
 	}
 	result, err := dsp.SearchWSPR(samples, int(inputSampleRate), samplesPerSymbol, wspr.SyncSequence(), opts)
 	if err != nil {
-		return fmt.Errorf("search WAV: %w", err)
+		return searchReport{}, fmt.Errorf("search WAV: %w", err)
 	}
 
-	duration := float64(len(samples)) / float64(inputSampleRate)
 	report := searchReport{
 		Input:                   filename,
-		DurationSeconds:         duration,
+		DurationSeconds:         float64(len(samples)) / float64(inputSampleRate),
 		MinFrequencyHz:          opts.MinCenterHz,
 		MaxFrequencyHz:          opts.MaxCenterHz,
 		MaxCandidates:           opts.MaxCandidates,
@@ -316,26 +405,29 @@ func runSearchWAV(filename string, opts dsp.SearchOptions, jsonOutput bool) erro
 	for i := range report.Candidates {
 		report.Candidates[i].QualityRank = i + 1
 	}
+	return report, nil
+}
 
+func writeLegacySearchReport(report searchReport, jsonOutput bool) error {
 	if jsonOutput {
 		encoder := json.NewEncoder(os.Stdout)
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(report)
 	}
 
-	fmt.Printf("WAV:                 %s\n", filename)
-	fmt.Printf("Duration:            %.3f seconds\n", duration)
-	fmt.Printf("Frequency range:     %.1f..%.1f Hz centre\n", opts.MinCenterHz, opts.MaxCenterHz)
-	fmt.Printf("Frequency step:      %.4f Hz\n", result.FrequencyStepHz)
-	fmt.Printf("Timing step:         %d ms\n", opts.TimeStepMS)
-	fmt.Printf("Timing positions:    %d\n", result.TimeOffsetsTried)
-	fmt.Printf("Pilot symbols:       %d\n", result.PilotSymbols)
-	fmt.Printf("Refined candidates:  %d\n", result.RefinedCandidates)
+	fmt.Printf("WAV:                 %s\n", report.Input)
+	fmt.Printf("Duration:            %.3f seconds\n", report.DurationSeconds)
+	fmt.Printf("Frequency range:     %.1f..%.1f Hz centre\n", report.MinFrequencyHz, report.MaxFrequencyHz)
+	fmt.Printf("Frequency step:      %.4f Hz\n", report.FrequencyStepHz)
+	fmt.Printf("Timing step:         %d ms\n", report.CoarseTimeStepMS)
+	fmt.Printf("Timing positions:    %d\n", report.TimeOffsetsTried)
+	fmt.Printf("Pilot symbols:       %d\n", report.PilotSymbols)
+	fmt.Printf("Refined candidates:  %d\n", report.RefinedCandidates)
 	fmt.Printf("Refinement:          all selected (max %d); time ±%d ms / %d ms; frequency ±%.2f Hz / %.2f Hz (%d pilots)\n",
-		opts.MaxCandidates, opts.RefineTimeRadiusMS, opts.RefineTimeStepMS,
-		opts.RefineFrequencyRadius, opts.RefineFrequencyStep, opts.RefinePilotCount)
-	fmt.Printf("De-duplication:      %.1f Hz / %.1f s\n", opts.DedupFrequencyHz, opts.DedupTimeSeconds)
-	fmt.Printf("Candidates (pre-FEC): %d\n", len(result.Candidates))
+		report.MaxCandidates, report.RefineTimeRadiusMS, report.RefineTimeStepMS,
+		report.RefineFrequencyRadiusHz, report.RefineFrequencyStepHz, report.RefinePilotCount)
+	fmt.Printf("De-duplication:      %.1f Hz / %.1f s\n", report.DedupFrequencyHz, report.DedupTimeSeconds)
+	fmt.Printf("Candidates (pre-FEC): %d\n", len(report.Candidates))
 	for _, item := range report.Candidates {
 		fmt.Printf("\nCandidate %d (quality rank %d)\n", item.Index, item.QualityRank)
 		fmt.Printf("  First symbol:      %.3f s (sample %d)\n", item.StartSeconds, item.StartSample)
@@ -374,7 +466,7 @@ func runSearchWAV(filename string, opts dsp.SearchOptions, jsonOutput bool) erro
 		}
 		fmt.Printf("  Power:             %d dBm\n", item.Message.PowerDBm)
 	}
-	fmt.Printf("\nFEC/payload decodes: %d/%d candidates\n", report.DecodedCount, len(result.Candidates))
+	fmt.Printf("\nFEC/payload decodes: %d/%d candidates\n", report.DecodedCount, len(report.Candidates))
 	fmt.Println("Note: FEC-valid messages are unconfirmed until matched against an independent reference or another receive report.")
 	return nil
 }

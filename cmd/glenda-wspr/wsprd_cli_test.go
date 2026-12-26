@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/petrvsrex/glenda-wspr/internal/wav"
+	"github.com/petrvsrex/glenda-wspr/internal/wspr"
+	"github.com/petrvsrex/glenda-wspr/internal/wsprd"
+)
+
+func TestMakeWSPRDecoderOptions(t *testing.T) {
+	options, err := makeWSPRDecoderOptions(160, 32, 2, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if options.Candidates.MaxCandidates != 160 || options.MaxFineCandidates != 32 || options.MaxPasses != 2 {
+		t.Fatalf("unexpected decoder limits: %+v", options)
+	}
+	if options.Candidates.MinOffsetHz != -150 || options.Candidates.MaxOffsetHz != 150 || !options.Candidates.MoreCandidates {
+		t.Fatalf("wideband/more-candidates options not applied: %+v", options.Candidates)
+	}
+	for _, tc := range []struct {
+		candidates, fine, passes int
+	}{
+		{0, 24, 3},
+		{201, 24, 3},
+		{24, 0, 3},
+		{24, 201, 3},
+		{24, 24, 0},
+		{24, 24, 6},
+	} {
+		if _, err := makeWSPRDecoderOptions(tc.candidates, tc.fine, tc.passes, false, false); err == nil {
+			t.Errorf("makeWSPRDecoderOptions(%d,%d,%d) accepted invalid limits", tc.candidates, tc.fine, tc.passes)
+		}
+	}
+}
+
+func TestBuildWSPRDecoderReportFromEncodedWAV(t *testing.T) {
+	word, err := wspr.PackType1("PD2K", "JO21", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := modulate(wspr.EncodeWord(word), defaultCenterToneHz, 0.75)
+	const leadingSilence = 2 * sampleRate
+	samples := make([]int16, leadingSilence+len(payload))
+	copy(samples[leadingSilence:], payload)
+
+	filename := filepath.Join(t.TempDir(), "native-wsprd.wav")
+	file, err := os.Create(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wav.WritePCM16(file, sampleRate, samples); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	options := wsprd.DefaultDecoderOptions()
+	options.MaxPasses = 1
+	options.Candidates.MaxCandidates = 100
+	options.MaxFineCandidates = 40
+	report, err := buildWSPRDecoderReport(filename, options)
+	if err != nil {
+		t.Fatalf("buildWSPRDecoderReport: %v", err)
+	}
+	if report.Decoder != "wsprd" || report.AudioSampleRate != sampleRate {
+		t.Fatalf("unexpected report metadata: %+v", report)
+	}
+	if report.CandidateCount == 0 || report.RefinedCandidates == 0 {
+		t.Fatalf("native decoder did not acquire or refine candidates: %+v", report)
+	}
+	found := false
+	for _, candidate := range report.Candidates {
+		if candidate.FECStatus == "unconfirmed" && candidate.Message != nil &&
+			candidate.Message.Callsign == "PD2K" && candidate.Message.Locator == "JO21" && candidate.Message.PowerDBm == 10 {
+			if candidate.FanoCycles == 0 || candidate.SoftSymbolRMS <= 0 {
+				t.Errorf("decoded candidate is missing Fano/RMS diagnostics: %+v", candidate)
+			}
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("native CLI report did not contain encoded message: candidates=%+v", report.Candidates)
+	}
+	if report.ElapsedSeconds <= 0 || report.DurationSeconds <= 0 {
+		t.Fatalf("missing timing measurements: %+v", report)
+	}
+}
+
+func TestRunDecodeCompareEmitsCombinedJSON(t *testing.T) {
+	word, err := wspr.PackType1("PD2K", "JO21", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := modulate(wspr.EncodeWord(word), defaultCenterToneHz, 0.75)
+	samples := make([]int16, 2*sampleRate+len(payload))
+	copy(samples[2*sampleRate:], payload)
+	filename := filepath.Join(t.TempDir(), "compare.wav")
+	file, err := os.Create(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wav.WritePCM16(file, sampleRate, samples); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	outputFile, err := os.Create(filepath.Join(t.TempDir(), "compare.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalStdout := os.Stdout
+	os.Stdout = outputFile
+	runErr := runDecode([]string{
+		"-input", filename,
+		"-decoder", "compare",
+		"-json",
+		"-min-frequency", "1498",
+		"-max-frequency", "1502",
+		"-time-step-ms", "5000",
+		"-max-candidates", "8",
+		"-wsprd-candidates", "100",
+		"-wsprd-max-fine-candidates", "24",
+		"-wsprd-passes", "1",
+	})
+	os.Stdout = originalStdout
+	if closeErr := outputFile.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if runErr != nil {
+		t.Fatalf("runDecode compare: %v", runErr)
+	}
+	encoded, err := os.ReadFile(outputFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report decoderComparisonReport
+	if err := json.Unmarshal(encoded, &report); err != nil {
+		t.Fatalf("decode comparison JSON: %v\n%s", err, encoded)
+	}
+	if report.Decoder != "compare" || report.Legacy.Input != filename || report.WSPR.Input != filename {
+		t.Fatalf("comparison report has incorrect decoder/input metadata: %+v", report)
+	}
+	if report.WSPR.DecodedCount != 1 {
+		t.Fatalf("native decoder reported %d messages; want 1: %+v", report.WSPR.DecodedCount, report.WSPR.Candidates)
+	}
+}

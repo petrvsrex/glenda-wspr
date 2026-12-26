@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Compare Glenda-WSPR with WSJT-X reference logs at several candidate limits.
+"""Compare Glenda-WSPR decoders with WSJT-X reference logs at several limits.
 
 The script uses only the Python standard library. It does not invoke WSJT-X;
-the reference text files must already have been generated with wsprd.
+the reference text files must already have been generated with wsprd. Candidate
+limits mean legacy acquisition limits or native-wsprd fine-sync limits.
 """
 
 import argparse
@@ -128,11 +129,19 @@ def compare_records(reference_records, glenda_records, frequency_tolerance_hz):
     return matches, missed_reference, unmatched_glenda
 
 
-def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, max_candidates):
-    command = [
-        str(glenda_binary), "decode", "-input", str(wav_path), "-search", "-json",
-        "-max-candidates", str(max_candidates),
-    ]
+def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, max_candidates, decoder="legacy"):
+    if decoder == "legacy":
+        command = [
+            str(glenda_binary), "decode", "-input", str(wav_path), "-decoder", "legacy",
+            "-search", "-json", "-max-candidates", str(max_candidates),
+        ]
+    elif decoder == "wsprd":
+        command = [
+            str(glenda_binary), "decode", "-input", str(wav_path), "-decoder", "wsprd",
+            "-json", "-wsprd-max-fine-candidates", str(max_candidates),
+        ]
+    else:
+        raise ValueError("unsupported benchmark decoder: {}".format(decoder))
     started = time.perf_counter()
     process = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     elapsed_seconds = time.perf_counter() - started
@@ -172,9 +181,10 @@ def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, 
             candidate["reference_status"] = "not_decoded"
 
     return {
+        "decoder": decoder,
         "file": wav_path.name,
         "reference_count": len(reference_records),
-        "candidate_count": len(all_candidates),
+        "candidate_count": report.get("candidate_count", len(all_candidates)),
         "refined_candidates": report.get("refined_candidates", 0),
         "glenda_valid_payloads": len(glenda_records),
         "matched": len(matches),
@@ -209,7 +219,7 @@ def parse_candidate_limits(value):
     return limits
 
 
-def summarize_run(max_candidates, results, skipped):
+def summarize_run(max_candidates, results, skipped, decoder="legacy"):
     totals = {
         "files_processed": len(results),
         "files_skipped": len(skipped),
@@ -239,6 +249,7 @@ def summarize_run(max_candidates, results, skipped):
         if totals["reference_messages"] else None
     )
     return {
+        "decoder": decoder,
         "max_candidates": max_candidates,
         "totals": totals,
         "reference_coverage_percent": coverage,
@@ -254,6 +265,10 @@ def main(argv=None):
     parser.add_argument("--reference-dir", default="testdata/reference", help="directory containing wsprd .txt logs")
     parser.add_argument("--dial-mhz", type=float, default=14.0956, help="wsprd dial frequency in MHz")
     parser.add_argument("--frequency-tolerance-hz", type=float, default=5.0, help="allowed audio-frequency difference")
+    parser.add_argument(
+        "--decoder", choices=("legacy", "wsprd", "both"), default="legacy",
+        help="decoder to benchmark; for wsprd the candidate limits control the fine-sync shortlist",
+    )
     parser.add_argument(
         "--candidate-limits", type=parse_candidate_limits, default=list(DEFAULT_CANDIDATE_LIMITS),
         help="comma-separated candidate limits to compare (default: 8,16,24)",
@@ -300,39 +315,43 @@ def main(argv=None):
         reference_records = parse_reference_file(reference_path, args.dial_mhz)
         benchmark_inputs.append((wav_path, reference_records))
 
-    runs = []
-    baseline = None
-    for max_candidates in candidate_limits:
-        results = []
-        for index, (wav_path, reference_records) in enumerate(benchmark_inputs, 1):
-            result = run_one(
-                glenda_binary, wav_path, reference_records,
-                args.frequency_tolerance_hz, max_candidates,
-            )
-            results.append(result)
-            print(
-                "[limit {}/{}] [{}/{}] {}: reference={} candidates={} refined={} valid={} matched={} missed={} elapsed={:.2f}s".format(
-                    max_candidates, max(candidate_limits), index, len(benchmark_inputs), wav_path.name,
-                    result["reference_count"], result["candidate_count"], result["refined_candidates"],
-                    result["glenda_valid_payloads"], result["matched"], result["reference_missed"],
-                    result["elapsed_seconds"],
+    decoder_names = ["legacy", "wsprd"] if args.decoder == "both" else [args.decoder]
+    decoder_runs = {}
+    for decoder_name in decoder_names:
+        runs = []
+        baseline = None
+        for max_candidates in candidate_limits:
+            results = []
+            for index, (wav_path, reference_records) in enumerate(benchmark_inputs, 1):
+                result = run_one(
+                    glenda_binary, wav_path, reference_records,
+                    args.frequency_tolerance_hz, max_candidates, decoder_name,
                 )
-            )
-        run = summarize_run(max_candidates, results, skipped)
-        if baseline is None:
-            baseline = run
-            run["comparison_to_first_limit"] = None
-        else:
-            base_totals = baseline["totals"]
-            totals = run["totals"]
-            run["comparison_to_first_limit"] = {
-                "baseline_limit": baseline["max_candidates"],
-                "additional_confirmed_matches": totals["confirmed_matches"] - base_totals["confirmed_matches"],
-                "additional_valid_payloads": totals["glenda_valid_payloads"] - base_totals["glenda_valid_payloads"],
-                "additional_candidates": totals["candidate_count"] - base_totals["candidate_count"],
-                "additional_elapsed_seconds": totals["elapsed_seconds"] - base_totals["elapsed_seconds"],
-            }
-        runs.append(run)
+                results.append(result)
+                print(
+                    "[{} limit {}/{}] [{}/{}] {}: reference={} candidates={} refined={} valid={} matched={} missed={} elapsed={:.2f}s".format(
+                        decoder_name, max_candidates, max(candidate_limits), index, len(benchmark_inputs), wav_path.name,
+                        result["reference_count"], result["candidate_count"], result["refined_candidates"],
+                        result["glenda_valid_payloads"], result["matched"], result["reference_missed"],
+                        result["elapsed_seconds"],
+                    )
+                )
+            run = summarize_run(max_candidates, results, skipped, decoder_name)
+            if baseline is None:
+                baseline = run
+                run["comparison_to_first_limit"] = None
+            else:
+                base_totals = baseline["totals"]
+                totals = run["totals"]
+                run["comparison_to_first_limit"] = {
+                    "baseline_limit": baseline["max_candidates"],
+                    "additional_confirmed_matches": totals["confirmed_matches"] - base_totals["confirmed_matches"],
+                    "additional_valid_payloads": totals["glenda_valid_payloads"] - base_totals["glenda_valid_payloads"],
+                    "additional_candidates": totals["candidate_count"] - base_totals["candidate_count"],
+                    "additional_elapsed_seconds": totals["elapsed_seconds"] - base_totals["elapsed_seconds"],
+                }
+            runs.append(run)
+        decoder_runs[decoder_name] = runs
 
     summary = {
         "dial_frequency_mhz": args.dial_mhz,
@@ -340,27 +359,33 @@ def main(argv=None):
         "wav_directory": str(wav_dir),
         "reference_directory": str(reference_dir),
         "candidate_limits": candidate_limits,
-        "runs": runs,
+        "decoders": decoder_runs,
     }
+    if len(decoder_names) == 1:
+        # Preserve the original top-level runs key for existing consumers.
+        summary["decoder"] = decoder_names[0]
+        summary["runs"] = decoder_runs[decoder_names[0]]
 
-    print("\n== Candidate-limit comparison ==")
-    print("limit  candidates  refined  valid  matched  missed  coverage  elapsed")
-    for run in runs:
-        totals = run["totals"]
-        coverage = run["reference_coverage_percent"]
-        print("{:>5}  {:>10}  {:>7}  {:>5}  {:>7}  {:>6}  {:>7}  {:>7.1f}s".format(
-            run["max_candidates"], totals["candidate_count"], totals["refined_candidates"],
-            totals["glenda_valid_payloads"], totals["confirmed_matches"], totals["reference_missed"],
-            "n/a" if coverage is None else "{:.1f}%".format(coverage), totals["elapsed_seconds"],
-        ))
-        comparison = run.get("comparison_to_first_limit")
-        if comparison is not None:
-            print("       versus {}: {:+d} confirmed, {:+d} valid, {:+.1f}s".format(
-                comparison["baseline_limit"], comparison["additional_confirmed_matches"],
-                comparison["additional_valid_payloads"], comparison["additional_elapsed_seconds"],
+    for decoder_name, runs in decoder_runs.items():
+        print("\n== {} candidate-limit comparison ==".format(decoder_name))
+        limit_label = "fine limit" if decoder_name == "wsprd" else "limit"
+        print("{:<10}  candidates  refined  valid  matched  missed  coverage  elapsed".format(limit_label))
+        for run in runs:
+            totals = run["totals"]
+            coverage = run["reference_coverage_percent"]
+            print("{:>10}  {:>10}  {:>7}  {:>5}  {:>7}  {:>6}  {:>7}  {:>7.1f}s".format(
+                run["max_candidates"], totals["candidate_count"], totals["refined_candidates"],
+                totals["glenda_valid_payloads"], totals["confirmed_matches"], totals["reference_missed"],
+                "n/a" if coverage is None else "{:.1f}%".format(coverage), totals["elapsed_seconds"],
             ))
+            comparison = run.get("comparison_to_first_limit")
+            if comparison is not None:
+                print("           versus {}: {:+d} confirmed, {:+d} valid, {:+.1f}s".format(
+                    comparison["baseline_limit"], comparison["additional_confirmed_matches"],
+                    comparison["additional_valid_payloads"], comparison["additional_elapsed_seconds"],
+                ))
     print("Glenda-unmatched means 'not found in the WSJT-X log'; it is not automatically a false positive.")
-    print("candidate_measurements contains every acquired candidate, including FEC/payload rejects and reference matches.")
+    print("candidate_measurements contains every decoder attempt represented in the CLI report.")
 
     if args.output:
         output_path = Path(args.output).expanduser()

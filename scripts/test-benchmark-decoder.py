@@ -127,5 +127,54 @@ class BenchmarkParserTests(unittest.TestCase):
         self.assertEqual(measurements[2]["reference_status"], "not_decoded")
         self.assertEqual(result["matches"][0]["candidate"]["quality_score"], 0.9)
 
+    def test_run_one_wsprd_uses_fine_candidate_limit_and_aggregate_count(self):
+        fake_report = {
+            "candidate_count": 7,
+            "refined_candidates": 3,
+            "candidates": [
+                {
+                    "index": 1,
+                    "center_hz": 1499.8,
+                    "quality_score": 0.9,
+                    "fano_path_metric": 1200,
+                    "fec_status": "unconfirmed",
+                    "message": {"type": 1, "callsign": "PD2K", "locator": "JO21", "power_dbm": 10},
+                },
+                {
+                    "index": 2,
+                    "center_hz": 1510.0,
+                    "quality_score": 0.1,
+                    "fec_status": "rejected",
+                    "fec_error": "Fano timeout",
+                },
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fake_binary = root / "fake-glenda"
+            fake_binary.write_text(
+                "#!/usr/bin/env python3\nimport json\nprint(json.dumps(" + repr(fake_report) + "))\n"
+            )
+            fake_binary.chmod(0o755)
+            wav_path = root / "sample.wav"
+            wav_path.write_bytes(b"not read by the fake binary")
+            reference = [{
+                "type": 1,
+                "callsign": "PD2K",
+                "locator": "JO21",
+                "power_dbm": 10,
+                "frequency_hz": 1499.8,
+            }]
+            result = MODULE.run_one(fake_binary, wav_path, reference, 5.0, 24, "wsprd")
+
+        self.assertEqual(result["decoder"], "wsprd")
+        self.assertEqual(result["candidate_count"], 7)
+        self.assertEqual(result["refined_candidates"], 3)
+        self.assertEqual(result["glenda_valid_payloads"], 1)
+        self.assertEqual(result["matched"], 1)
+        measurements = {item["index"]: item for item in result["candidate_measurements"]}
+        self.assertEqual(measurements[1]["reference_status"], "matched")
+        self.assertEqual(measurements[2]["reference_status"], "not_decoded")
+
 if __name__ == "__main__":
     unittest.main()

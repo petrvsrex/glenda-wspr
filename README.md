@@ -31,8 +31,11 @@ interleaving, synchronisation and 4-FSK modulation pipeline.
 - [x] Type 1/2/3 payload unpacking and structural validation
 - [x] Local fine timing/frequency refinement around top candidates
 - [x] Candidate de-duplication and normalized Fano path-metric reporting
-- [ ] Wide-range frequency drift correction
-- [ ] Multi-pass decoding and strong-signal subtraction
+- [x] Native wsprd-style channelization, spectrum acquisition and synchronization
+- [x] Noncoherent block demodulation and Fano decoding
+- [x] Coherent signal subtraction and iterative multi-pass decoding
+- [x] CLI selection and side-by-side JSON comparison of legacy and native decoders
+- [ ] Validate native-decoder detection performance on the 66-recording corpus
 - [ ] Live audio, CAT and PTT
 
 This is an early development version. Validate generated WAV files with
@@ -83,46 +86,63 @@ Generate a Type 3 transmission with a six-character locator:
 ./glenda-wspr encode -call PJ4/K1ABC -grid FK52UD -power 37 -output type3.wav
 ```
 
-Run the initial symbol-demodulation stage on an aligned WAV file:
+The native Go port of the WSJT-X `wsprd` receive chain can decode a complete
+mono PCM16 recording automatically. It performs channelization, spectrum
+acquisition, coarse and fine synchronization, soft demodulation, Fano decoding,
+and up to three passes with coherent signal subtraction:
 
 ```sh
-./glenda-wspr decode -input beacon.wav
+./glenda-wspr decode -input testwavs/170821_1642.wav -decoder wsprd
 ```
 
-For a WAV with leading silence, specify the first WSPR symbol's offset in
-seconds. The centre audio frequency can also be overridden:
+The native decoder accepts mono, signed PCM16 WAV at 12,000 samples/second. It
+searches the WSPR-2 channel centred at 1500 Hz. It is not yet the default
+because its detection performance still needs to be measured against the
+66-recording WSJT-X reference set.
+
+The previous experimental decoder remains available as `legacy`. It retains
+both the aligned one-window mode and the earlier full-recording search:
 
 ```sh
-./glenda-wspr decode -input recording.wav -offset 2.0 -tone 1500
+./glenda-wspr decode -input beacon.wav -decoder legacy
+./glenda-wspr decode -input recording.wav -decoder legacy -search -json
 ```
 
-The initial `decode` mode demodulates one symbol-aligned 162-symbol window
-when the centre frequency and start offset are known. The `-search` mode scans
-the WAV for coarse WSPR candidates, using the known sync pattern and a
-frequency range (default 1300..1700 Hz) with a 0.7324 Hz search grid. It tests
-coarse start offsets every 100 ms by default, locally refines the highest-ranked
-candidates around their timing and frequency estimates, then applies
-soft-decision demodulation, inverse interleaving, Fano sequential decoding and
-Type 1/2/3 payload validation to each retained candidate. Candidates that do not produce
-a structurally valid 50-bit payload are not reported as decoded messages.
-
-Example for a real recording:
+To run both decoders on the same recording and receive one combined JSON
+report:
 
 ```sh
-./glenda-wspr decode -input testwavs/170821_1642.wav -search
+./glenda-wspr decode -input recording.wav -decoder compare -json > comparison.json
 ```
 
-This is an early WSPR decoder, not yet a full-strength replacement for
-WSJT-X. Acquisition is still coarse: it uses 24 sync symbols, a 100 ms timing
-step and a 0.7324 Hz frequency grid by default. Up to 24 candidates are
-retained, locally refined (default ±50 ms / ±0.4 Hz) using 24 sync symbols,
-and verified against all 162 sync symbols. Candidate duplicates are suppressed
-using time and frequency proximity. Candidates are then decoded with soft
-decisions and a bounded Fano search. There is not yet wide-range drift correction,
-multi-pass decoding or successive interference cancellation. Some real signals may therefore be
-missed until those stages are implemented. Input must be mono PCM16 WAV at
-12,000 samples/second. The Fano search has a finite work budget to keep runtimes
-bounded on slower targets such as Plan 9/9front systems.
+The native decoder's acquisition pool defaults to 200 spectral candidates,
+with the 24 strongest coarse-sync hypotheses receiving fine synchronization
+per pass. It defaults to three passes. These resource limits can be adjusted:
+
+```sh
+./glenda-wspr decode -input recording.wav -decoder wsprd \
+  -wsprd-candidates 200 -wsprd-max-fine-candidates 24 -wsprd-passes 3
+```
+
+Use `-wsprd-wideband` for the wider +/-150 Hz acquisition range and
+`-wsprd-more-candidates` for the additional every-third-bin candidate search
+used by the upstream `wsprd -d` option. Decoded messages are marked
+UNCONFIRMED until matched against an independent reference log or another
+receiver. The JSON report includes each attempted candidate, per-pass counts,
+frequency and timing estimates, Fano diagnostics, and elapsed time.
+
+For benchmark comparisons, use the existing 66-file WAV corpus and its
+precomputed WSJT-X reference logs. The benchmark can run the legacy decoder,
+the native `wsprd` port, or both. For the native decoder, the candidate limits
+refer to the number of fine-sync candidates per pass; for legacy they refer to
+the legacy acquisition/refinement limit:
+
+```sh
+WSPR_BENCH_DECODER=both WSPR_BENCH_OUTPUT=benchmark-comparison.json \
+  ./scripts/benchmark-decoder.sh
+```
+
+`benchmark.json`, `testwavs/`, and generated binaries should remain outside Git.
 
 Use `-type 1`, `-type 2` or `-type 3` to select a format explicitly. The
 default `-type auto` chooses Type 3 for a six-character locator, Type 2 for a
@@ -184,8 +204,8 @@ On macOS with WSJT-X installed, run the offline end-to-end matrix. It asks
 ./scripts/test-encoder-wsprd.sh
 ```
 
-Run the receive-chain smoke test. It checks aligned symbol demodulation and
-the automatic timing/frequency search on a generated WAV:
+Run the legacy receive-chain smoke test. It checks aligned symbol
+demodulation and automatic timing/frequency search on a generated WAV:
 
 ```sh
 ./scripts/test-decoder-symbols.sh
@@ -219,72 +239,17 @@ files. The program does not key a transmitter or check band plans, station
 privileges, RF output power, duty cycle, or local operating rules. Review the
 WAV file and your station configuration before using it on air.
 
-## Decoder refinement and benchmark
+## Decoder validation and benchmark
 
-`-max-candidates` controls how many candidates are acquired, locally refined
-and passed to FEC/payload decoding. It accepts values from 1 through 200 and
-defaults to 24. For example, compare the same recording with 8, 16 and 24
-candidates:
+The native `wsprd` port is still under validation. The synthetic Go tests cover
+all implemented stages, but the main quality gate is the 66-recording corpus
+compared with the precomputed WSJT-X logs. Run the benchmark with
+`WSPR_BENCH_DECODER=legacy`, `wsprd`, or `both`; candidate limits default to
+8, 16 and 24. For `wsprd`, these values control the fine-synchronization
+shortlist, not the 200-entry spectral acquisition capacity. The JSON summary
+records acquired candidates, fine-sync attempts, decoded payloads, reference
+matches, misses, unmatched payloads, and elapsed time.
 
-```sh
-./glenda-wspr decode -input testwavs/170821_1642.wav -search -max-candidates 24
-```
-
-Defaults for local refinement are a 50 ms timing radius with 25 ms steps and
-a 0.4 Hz frequency radius with 0.2 Hz steps. Refinement uses 24 sync symbols
-for its local score, then verifies each retained candidate against all 162
-sync symbols. Candidate de-duplication defaults to 4.5 Hz and 2 seconds so
-nearby FFT-bin aliases are merged without merging a later WSPR slot.
-
-Candidates are ranked using a heuristic quality score based on four signal
-measurements: full-sync energy, mean tone confidence, frequency support across
-the coarse timing scan, and the normalized Fano path metric when the Fano
-search completes. Structural payload validation also contributes to the score.
-It is a sorting aid, not a probability or proof that a transmission is genuine.
-Frequency support indicates how consistently a frequency bin produced a
-usable candidate across coarse timing positions.
-The Fano path metric is reported per convolutional input step (81 trellis
-steps for WSPR); it is only comparable when using the same decoder and LLR
-scaling. Even a structurally valid payload remains `UNCONFIRMED` until it is
-matched against an independent reference.
-
-For machine-readable output, use:
-
-```sh
-./glenda-wspr decode -input testwavs/170821_1642.wav -search -json
-```
-
-The benchmark runner automatically compares candidate limits 8, 16 and 24
-against precomputed `wsprd` reference logs. It reports confirmed matches,
-missed reference messages, all candidate measurements (including rejected
-candidates and matched candidates), and elapsed time per candidate limit.
-Keep the original WAV recordings locally in `testwavs/` and commit the small
-reference text files under `testdata/reference/`:
-
-```sh
-./scripts/benchmark-decoder.sh
-```
-
-Optional directories can be supplied explicitly:
-
-```sh
-./scripts/benchmark-decoder.sh testwavs testdata/reference
-```
-
-The benchmark requires Python 3 but no third-party Python packages. It uses
-the 14.0956 MHz dial-frequency reference by default; override it with
-`WSPR_DIAL_MHZ` (for example `WSPR_DIAL_MHZ=14.0956`).
-The default frequency matching tolerance is 5 Hz and can be changed with
-`WSPR_BENCH_FREQ_TOLERANCE_HZ`. Set `WSPR_BENCH_CANDIDATE_LIMITS=8,16,24`
-to change the comparison set, or use `WSPR_BENCH_MAX_CANDIDATES=24` to run a
-single limit. Set `WSPR_BENCH_OUTPUT=benchmark.json` to save a detailed JSON
-report. Reference matches are called `confirmed` only in the
-context of this dataset comparison. Glenda-only decodes are reported as
-unmatched, not automatically classified as false positives, because the
-reference decoder may itself miss weak or unusual signals.
-
-Test the benchmark parser and matching logic with:
-
-```sh
-python3 scripts/test-benchmark-decoder.py
-```
+The legacy decoder remains the default CLI implementation until these
+real-recording measurements justify changing the default. Use `-decoder
+wsprd` to exercise the new receive chain explicitly.
