@@ -346,7 +346,6 @@ func TestDecodeWSPR2FindsType1Type2AndType3InOneRecording(t *testing.T) {
 	}
 }
 
-
 func TestCaptureWSPRSoftSymbolsFrequencyWindowAndCopy(t *testing.T) {
 	var values [wsprdSymbolCount]uint8
 	values[0] = 17
