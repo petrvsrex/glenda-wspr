@@ -131,7 +131,7 @@ def compare_records(reference_records, glenda_records, frequency_tolerance_hz, t
     return matches, missed_reference, unmatched_glenda
 
 
-def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, max_candidates, decoder="legacy"):
+def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, max_candidates, decoder="legacy", time_tolerance_seconds=1.0):
     if decoder == "legacy":
         command = [
             str(glenda_binary), "decode", "-input", str(wav_path), "-decoder", "legacy",
@@ -161,7 +161,7 @@ def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, 
     all_candidates = [dict(candidate) for candidate in report.get("candidates", [])]
     glenda_records = read_glenda_messages(report)
     matches, missed_reference, unmatched_glenda = compare_records(
-        reference_records, glenda_records, frequency_tolerance_hz
+        reference_records, glenda_records, frequency_tolerance_hz, time_tolerance_seconds
     )
 
     match_by_index = {
@@ -330,9 +330,8 @@ def main(argv=None):
             for index, (wav_path, reference_records) in enumerate(benchmark_inputs, 1):
                 result = run_one(
                     glenda_binary, wav_path, reference_records,
-                    args.frequency_tolerance_hz, max_candidates, decoder_name,
+                    args.frequency_tolerance_hz, max_candidates, decoder_name, args.time_tolerance_seconds,
                 )
-                result["time_tolerance_seconds"] = args.time_tolerance_seconds
                 results.append(result)
                 print(
                     "[{} limit {}/{}] [{}/{}] {}: reference={} candidates={} refined={} valid={} matched={} missed={} elapsed={:.2f}s".format(
@@ -362,6 +361,7 @@ def main(argv=None):
     summary = {
         "dial_frequency_mhz": args.dial_mhz,
         "frequency_tolerance_hz": args.frequency_tolerance_hz,
+        "time_tolerance_seconds": args.time_tolerance_seconds,
         "time_tolerance_seconds": args.time_tolerance_seconds,
         "wav_directory": str(wav_dir),
         "reference_directory": str(reference_dir),
