@@ -215,11 +215,12 @@ mono, 16-bit PCM RIFF/WAVE recording.
 Each pass recalculates the spectrogram and averaged spectrum from the current
 residual, normalizes it, acquires up to the upstream 200 spectral candidates,
 and evaluates coarse synchronization. The acquired candidates retain the
-upstream SNR-descending order. If Glenda's smaller fine-sync resource cap is
-active, it selects the strongest coarse-sync hypotheses instead; the default
-cap is 24 and is not an upstream wsprd limit. The fine-grid refinement gate
-defaults to 0.10; the post-refinement candidate threshold is 0.12 on passes 1
-and 2, and 0.10 on the deep third pass.
+upstream SNR-descending order, and all acquired candidates receive fine
+synchronization by default. An optional lower Glenda fine-sync cap selects the
+strongest coarse-sync hypotheses before refinement; this can reduce sensitivity
+and is intended only for resource-constrained runs. The fine-grid refinement
+gate defaults to 0.10; the post-refinement candidate threshold is 0.12 on
+passes 1 and 2, and 0.10 on the deep third pass.
 
 The first two passes use one-symbol noncoherent detection. The third pass
 disables coarse and local drift refinement and tries block sizes 1, 2 and 3,
@@ -245,9 +246,10 @@ timing-jitter recovery.
 
 `DecoderResult` includes accepted messages, per-pass counters, and candidate
 attempt diagnostics, including each block/jitter trial. Independent WSJT-X
-reference comparison remains the benchmark's job. The 24-candidate fine-sync
-bound remains an explicit Glenda resource limit; it is not present in upstream
-wsprd. Use `DefaultDecoderOptions` before overriding individual values.
+reference comparison remains the benchmark's job. The default fine-sync limit
+is the full 200-candidate acquisition pool; a lower value is an explicit
+Glenda resource limit and is not present in upstream wsprd. Use
+`DefaultDecoderOptions` before overriding individual values.
 
 This orchestration now follows the upstream three-pass, jitter, block-plan
 and refined-candidate ordering structure. Candidate acquisition and reporting

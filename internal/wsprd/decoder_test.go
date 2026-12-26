@@ -150,7 +150,7 @@ func TestDecoderOptionsDefaultAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.MaxPasses != 3 || got.MaxFineCandidates != 24 || got.Candidates.MaxCandidates != 200 {
+	if got.MaxPasses != 3 || got.MaxFineCandidates != WSPR2MaximumAcquisitionCandidates || got.Candidates.MaxCandidates != WSPR2MaximumAcquisitionCandidates {
 		t.Fatalf("unexpected defaults: %+v", got)
 	}
 	bad := DefaultDecoderOptions()

@@ -98,7 +98,7 @@ func runDecode(args []string) error {
 	dedupFrequency := fs.Float64("dedup-frequency-hz", 4.5, "frequency separation below which candidates may be duplicates")
 	dedupTimeMS := fs.Int("dedup-time-ms", 2000, "time separation below which candidates may be duplicates (milliseconds)")
 	wsprdCandidates := fs.Int("wsprd-candidates", 200, "maximum spectral candidates acquired by the native wsprd decoder (1..200)")
-	wsprdFineCandidates := fs.Int("wsprd-max-fine-candidates", 24, "maximum candidates receiving fine synchronization per pass (1..200)")
+	wsprdFineCandidates := fs.Int("wsprd-max-fine-candidates", 200, "maximum candidates receiving fine synchronization per pass (default 200; lower for speed)")
 	wsprdPasses := fs.Int("wsprd-passes", 3, "maximum native wsprd decode passes (1..5)")
 	wsprdWideband := fs.Bool("wsprd-wideband", false, "use the wider +/-150 Hz native wsprd acquisition range")
 	wsprdMoreCandidates := fs.Bool("wsprd-more-candidates", false, "enable wsprd's additional every-third-bin candidate acquisition")

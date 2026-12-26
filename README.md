@@ -115,18 +115,22 @@ report:
 ./glenda-wspr decode -input recording.wav -decoder compare -json > comparison.json
 ```
 
-The native decoder's acquisition pool defaults to 200 spectral candidates,
-with the 24 strongest coarse-sync hypotheses receiving fine synchronization
-per pass. The 24-candidate shortlist is a Glenda resource bound; upstream
-`wsprd` does not impose it. The default receive loop follows three passes:
-single-symbol detection in the first two passes, then the deep block-search
-pass (blocks 1, 2 and 3 plus one-symbol bit-metric mode). Each block trial
-uses the upstream timing-jitter sequence unless quick mode is selected:
+The native decoder's acquisition pool and default fine-sync limit are both
+200, so every acquired candidate can receive fine synchronization, matching
+wsprd's candidate-processing scope. Use `-wsprd-max-fine-candidates` to impose
+an optional lower cap for slower targets. A lower cap ranks hypotheses by
+coarse sync before fine synchronization and can reduce sensitivity. The
+default receive loop follows three passes: single-symbol detection in the
+first two passes, then the deep block-search pass (blocks 1, 2 and 3 plus
+one-symbol bit-metric mode). Each block trial uses the upstream timing-jitter
+sequence unless quick mode is selected:
 
 ```sh
 ./glenda-wspr decode -input recording.wav -decoder wsprd \
-  -wsprd-candidates 200 -wsprd-max-fine-candidates 24 -wsprd-passes 3
+  -wsprd-candidates 200 -wsprd-passes 3
 ```
+
+For a faster, less-sensitive run, add `-wsprd-max-fine-candidates 24`.
 
 Use `-wsprd-wideband` for the wider +/-150 Hz acquisition range,
 `-wsprd-more-candidates` for the additional every-third-bin candidate search
@@ -147,10 +151,9 @@ WSPR_BENCH_DECODER=wsprd WSPR_BENCH_CANDIDATE_LIMITS=200 \
   WSPR_BENCH_OUTPUT=benchmark-wsprd.json ./scripts/benchmark-decoder.sh
 ```
 
-The 200-candidate run removes the additional Glenda fine-sync shortlist
-restriction and is the appropriate baseline for comparison with upstream
-`wsprd`. It can take considerably longer because full timing-jitter recovery
-is enabled. For a sensitivity/cost curve, use
+The 200-candidate run is the default fine-sync behaviour and is the
+appropriate baseline for comparison with upstream `wsprd`. It can take
+considerably longer because full timing-jitter recovery is enabled. For a sensitivity/cost curve, use
 `WSPR_BENCH_CANDIDATE_LIMITS=8,16,24`. `both` can still be used to compare
 the native decoder with the legacy experiment, but it does not replace the
 WSJT-X reference-log comparison.

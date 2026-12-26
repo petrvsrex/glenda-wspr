@@ -14,7 +14,7 @@ import (
 
 const (
 	wsprdDefaultPasses             = 3
-	wsprdDefaultMaxFineCandidates  = 24
+	wsprdDefaultMaxFineCandidates  = WSPR2MaximumAcquisitionCandidates
 	wsprdDefaultMaxMessages        = 50
 	wsprdFirstPassMinSync          = 0.12
 	wsprdLaterPassMinSync          = 0.12
@@ -46,9 +46,10 @@ type DecoderOptions struct {
 }
 
 // DefaultDecoderOptions returns a three-pass wsprd-compatible configuration.
-// Spectral acquisition follows wsprd's 200-candidate pool. The 24-candidate
-// fine-sync shortlist is an explicit Glenda resource bound, not an upstream
-// wsprd limit. Timing jitter and pass-specific demodulation follow wsprd.c.
+// Spectral acquisition and fine synchronization both default to wsprd's
+// 200-candidate pool. MaxFineCandidates remains an optional Glenda resource
+// cap; lower it for slower targets when reduced sensitivity is acceptable.
+// Timing jitter and pass-specific demodulation follow wsprd.c.
 func DefaultDecoderOptions() DecoderOptions {
 	return DecoderOptions{
 		Candidates:            DefaultCandidateOptions(),
