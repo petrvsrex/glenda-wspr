@@ -448,6 +448,7 @@ def summarize_run(max_candidates, results, skipped, decoder="legacy"):
         "fine_synchronized",
         "decode_attempts",
         "block_decode_trials",
+        "fano_decoded",
         "fec_decoded",
         "decoded",
         "subtracted",
