@@ -490,6 +490,9 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				passStats.StopReason = "maximum message count reached"
 			}
 			result.Attempts = append(result.Attempts, attempt)
+			if len(result.Messages) >= options.MaxMessages {
+				break
+			}
 		}
 
 		if passStats.StopReason == "" {
