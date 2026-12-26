@@ -63,6 +63,20 @@ func TestWSPRDFanoDecodeAllMessageTypes(t *testing.T) {
 	}
 }
 
+func TestWSPRDFanoStopsAtInvalidPayloadAfterSuccessfulFEC(t *testing.T) {
+	// The zero payload is a valid convolutional codeword but not a valid WSPR
+	// Type 1/2/3 message. wsprd exits the timing search after Fano succeeds and
+	// applies message sanity checks afterwards.
+	soft := softBytesForChannelSymbols(wspr.EncodeWord(0), 24, 232)
+	got, err := DecodeSoftSymbols(soft, FanoOptions{})
+	if !errors.Is(err, ErrInvalidWSPRPayload) {
+		t.Fatalf("decode error = %v, want ErrInvalidWSPRPayload", err)
+	}
+	if got.PayloadWord != 0 || got.Cycles == 0 || got.MaxProgress != wsprdFanoInputBits-1 {
+		t.Fatalf("Fano success diagnostics were not retained: %+v", got)
+	}
+}
+
 func TestWSPRDFanoDecodeCorrectsLowConfidenceErrors(t *testing.T) {
 	word, err := wspr.PackType1("K1ABC", "FN42", 37)
 	if err != nil {
