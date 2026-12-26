@@ -305,22 +305,32 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			ordered = ordered[:options.MaxFineCandidates]
 		}
 
-		fineSeen := make([]FineSync, 0, len(ordered))
+		type refinedCandidate struct {
+			coarse  CoarseSync
+			fine    FineSync
+			attempt CandidateAttempt
+		}
+		refined := make([]refinedCandidate, 0, len(ordered))
+
+		// wsprd first refines the complete shortlisted set, then deduplicates
+		// near-identical hypotheses. If a later hypothesis has a stronger fine
+		// sync score, it replaces the earlier one before any FEC attempt.
 		for _, coarseSync := range ordered {
 			attempt := CandidateAttempt{
-				Pass:           pass,
-				CandidateIndex: coarseSync.CandidateIndex,
-				Candidate:      coarseSync.Candidate,
-					CoarseSync:              coarseSync.Sync,
-					CoarseStartSample:      coarseSync.StartOffsetSamples,
-					CoarseTimeOffsetSeconds: coarseSync.TimeOffsetSeconds,
-					CoarseFrequencyOffsetHz: coarseSync.FrequencyOffsetHz,
-					CoarseDriftHz:           float64(coarseSync.DriftHz),
-					CoarseValidSymbols:      coarseSync.ValidSymbols,
+				Pass:                    pass,
+				CandidateIndex:          coarseSync.CandidateIndex,
+				Candidate:               coarseSync.Candidate,
+				CoarseSync:              coarseSync.Sync,
+				CoarseStartSample:       coarseSync.StartOffsetSamples,
+				CoarseTimeOffsetSeconds: coarseSync.TimeOffsetSeconds,
+				CoarseFrequencyOffsetHz: coarseSync.FrequencyOffsetHz,
+				CoarseDriftHz:           float64(coarseSync.DriftHz),
+				CoarseValidSymbols:      coarseSync.ValidSymbols,
 				Status:                  "fine-sync-pending",
 			}
 			attempt.FineSyncAttempted = true
 			passStats.FineSyncAttempts++
+
 			fine, fineErr := FindFineSync(working, coarseSync, passOptions.Fine)
 			if fineErr != nil {
 				attempt.Status = "fine-sync-error"
@@ -328,6 +338,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				result.Attempts = append(result.Attempts, attempt)
 				continue
 			}
+
 			attempt.FineSearchApplied = fine.FineSearchApplied
 			if fine.FineSearchApplied {
 				passStats.FineGridSearches++
@@ -337,18 +348,58 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			attempt.FrequencyOffsetHz = fine.FrequencyOffsetHz
 			attempt.DriftHz = fine.DriftHz
 			passStats.FineSynchronized++
-			if fine.Sync < minSync {
+
+			duplicateIndex := -1
+			for index, prior := range refined {
+				if absInt(prior.fine.StartSample-fine.StartSample) < options.DuplicateStartSamples &&
+					math.Abs(prior.fine.FrequencyOffsetHz-fine.FrequencyOffsetHz) < options.DuplicateFrequencyHz {
+					duplicateIndex = index
+					break
+				}
+			}
+			if duplicateIndex >= 0 {
+				prior := refined[duplicateIndex]
+				if fine.Sync > prior.fine.Sync {
+					prior.attempt.Status = "duplicate-hypothesis"
+					prior.attempt.Error = fmt.Sprintf(
+						"replaced by stronger same-signal hypothesis near %.3f Hz / sample %d",
+						fine.FrequencyOffsetHz, fine.StartSample,
+					)
+					result.Attempts = append(result.Attempts, prior.attempt)
+					refined[duplicateIndex] = refinedCandidate{
+						coarse:  coarseSync,
+						fine:    fine,
+						attempt: attempt,
+					}
+				} else {
+					attempt.Status = "duplicate-hypothesis"
+					attempt.Error = fmt.Sprintf(
+						"same signal as stronger or equal hypothesis near %.3f Hz / sample %d",
+						prior.fine.FrequencyOffsetHz, prior.fine.StartSample,
+					)
+					result.Attempts = append(result.Attempts, attempt)
+				}
+				continue
+			}
+
+			refined = append(refined, refinedCandidate{
+				coarse:  coarseSync,
+				fine:    fine,
+				attempt: attempt,
+			})
+		}
+
+		// Only after refinement and duplicate replacement does wsprd apply
+		// minsync2 and attempt FEC decoding.
+		for _, candidate := range refined {
+			coarseSync := candidate.coarse
+			fine := candidate.fine
+			attempt := candidate.attempt
+			if fine.Sync <= minSync {
 				attempt.Status = "below-fine-sync-threshold"
 				result.Attempts = append(result.Attempts, attempt)
 				continue
 			}
-			if priorFine, duplicate := findDuplicateFineSync(fineSeen, fine, options); duplicate {
-				attempt.Status = "duplicate-hypothesis"
-				attempt.Error = fmt.Sprintf("same signal as an earlier candidate near %.3f Hz / sample %d", priorFine.FrequencyOffsetHz, priorFine.StartSample)
-				result.Attempts = append(result.Attempts, attempt)
-				continue
-			}
-			fineSeen = append(fineSeen, fine)
 
 			passStats.DecodeAttempts++
 			decoded, demodulated, blockSize, decodeJitter, blockTrials, decodeErr := tryDecodeBlocks(working, fine, options, pass)
@@ -380,6 +431,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				result.Attempts = append(result.Attempts, attempt)
 				continue
 			}
+
 			attempt.BlockSize = blockSize
 			attempt.SelectedJitterSamples = decodeJitter
 			attempt.SoftSymbolRMS = demodulated.RMS
@@ -392,18 +444,18 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			passStats.FECDecoded++
 
 			signal := DecodedSignal{
-				Pass:            pass,
-				Candidate:       fine.Candidate,
-				Coarse:          coarseSync,
-				Fine:                    fine,
+				Pass:                  pass,
+				Candidate:             fine.Candidate,
+				Coarse:                coarseSync,
+				Fine:                  fine,
 				SelectedJitterSamples: decodeJitter,
-				Message:                 decoded.Message,
-				PayloadWord:             decoded.PayloadWord,
-				BlockSize:       blockSize,
-				SoftSymbolRMS:   demodulated.RMS,
-				FanoMetric:      decoded.Metric,
-				FanoCycles:      decoded.Cycles,
-				FanoMaxProgress: decoded.MaxProgress,
+				Message:               decoded.Message,
+				PayloadWord:           decoded.PayloadWord,
+				BlockSize:             blockSize,
+				SoftSymbolRMS:         demodulated.RMS,
+				FanoMetric:            decoded.Metric,
+				FanoCycles:            decoded.Cycles,
+				FanoMaxProgress:       decoded.MaxProgress,
 			}
 			// wsprd subtracts a valid decode before suppressing duplicate output
 			// rows. Preserve that order so a duplicate decode can still expose a
