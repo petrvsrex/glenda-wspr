@@ -113,6 +113,8 @@ type CandidateAttempt struct {
 	FanoMaxProgress    int                  `json:"fano_max_progress,omitempty"`
 	BlockTrials        []BlockDecodeTrial   `json:"block_trials,omitempty"`
 	Message            *wspr.DecodedMessage `json:"message,omitempty"`
+	Subtraction        *SignalSubtractionStats `json:"subtraction,omitempty"`
+	SubtractionError   string               `json:"subtraction_error,omitempty"`
 	Status             string               `json:"status"`
 	Error              string               `json:"error,omitempty"`
 }
@@ -142,6 +144,7 @@ type DecodePassStats struct {
 	CoarseMaxDriftHz     int     `json:"coarse_max_drift_hz"`
 	MinSyncThreshold     float64 `json:"min_sync_threshold"`
 	CandidatesAcquired   int     `json:"candidates_acquired"`
+	FECDecoded           int     `json:"fec_decoded"`
 	CoarseAboveThreshold int    `json:"coarse_above_threshold"`
 	FineSyncAttempts     int    `json:"fine_sync_attempts"`
 	FineSynchronized     int    `json:"fine_synchronized"`
@@ -223,8 +226,10 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 
 		passOptions := options
 		if pass == 2 {
-			// Upstream disables drift estimation for the deep block-demod pass.
+			// Upstream disables both coarse and local drift refinement for the
+			// deep block-demod pass (wsprd.c: ipass == 2).
 			passOptions.Coarse.MaxDriftHz = 0
+			passOptions.Fine.DriftSearchRangeHz = 0
 		}
 		minSync := passOptions.FirstPassMinSync
 		if pass == 1 {
@@ -385,17 +390,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			attempt.FanoMaxProgress = decoded.MaxProgress
 			messageCopy := decoded.Message
 			attempt.Message = &messageCopy
-			if isDuplicateDecodedSignal(result.Messages, decoded.PayloadWord, decodeFine, options) {
-				attempt.Status = "duplicate-message"
-				result.Attempts = append(result.Attempts, attempt)
-				continue
-			}
-			if len(result.Messages) >= options.MaxMessages {
-				attempt.Status = "message-limit"
-				result.Attempts = append(result.Attempts, attempt)
-				passStats.StopReason = "maximum message count reached"
-				break
-			}
+			passStats.FECDecoded++
 
 			signal := DecodedSignal{
 				Pass:            pass,
@@ -410,15 +405,32 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				FanoCycles:      decoded.Cycles,
 				FanoMaxProgress: decoded.MaxProgress,
 			}
+			// wsprd subtracts a valid decode before suppressing duplicate output
+			// rows. Preserve that order so a duplicate decode can still expose a
+			// weaker signal on the next pass.
 			if options.MaxPasses > 1 {
 				subtraction, subtractErr := SubtractDecodedSignal(working, decodeFine, decoded.PayloadWord)
 				if subtractErr != nil {
 					signal.SubtractionError = subtractErr.Error()
+					attempt.SubtractionError = subtractErr.Error()
 				} else {
 					signal.Subtraction = &subtraction
+					attempt.Subtraction = &subtraction
 					passStats.Subtracted++
 				}
 			}
+			if isDuplicateDecodedSignal(result.Messages, decoded.Message, decodeFine) {
+				attempt.Status = "duplicate-message"
+				result.Attempts = append(result.Attempts, attempt)
+				continue
+			}
+			if len(result.Messages) >= options.MaxMessages {
+				attempt.Status = "message-limit"
+				result.Attempts = append(result.Attempts, attempt)
+				passStats.StopReason = "maximum message count reached"
+				break
+			}
+
 			result.Messages = append(result.Messages, signal)
 			passStats.Decoded++
 			attempt.Status = "decoded"
@@ -430,8 +442,8 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 
 		if passStats.StopReason == "" {
 			switch {
-			case passStats.Decoded == 0:
-				passStats.StopReason = "no messages decoded"
+			case passStats.FECDecoded == 0:
+				passStats.StopReason = "no valid FEC payloads decoded"
 			case options.MaxPasses == 1:
 				passStats.StopReason = "single-pass mode"
 			case passStats.Subtracted == 0:
@@ -439,7 +451,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			}
 		}
 		result.Passes = append(result.Passes, passStats)
-		previousPassDecoded = passStats.Decoded
+		previousPassDecoded = passStats.FECDecoded
 
 		// Unlike a simple "stop on first empty pass" loop, wsprd may perform
 		// the deep third pass after an empty first or second pass.
@@ -702,11 +714,16 @@ func findDuplicateFineSync(existing []FineSync, candidate FineSync, options Deco
 	return FineSync{}, false
 }
 
-func isDuplicateDecodedSignal(existing []DecodedSignal, payload uint64, candidate FineSync, options DecoderOptions) bool {
+func isDuplicateDecodedSignal(existing []DecodedSignal, candidateMessage wspr.DecodedMessage, candidate FineSync) bool {
+	// wsprd suppresses output rows for the same callsign when the decoded
+	// frequencies differ by less than 4 Hz. The signal has already been
+	// subtracted before this output-only duplicate test.
+	if candidateMessage.Callsign == "" {
+		return false
+	}
 	for _, prior := range existing {
-		if prior.PayloadWord == payload &&
-			absInt(prior.Fine.StartSample-candidate.StartSample) <= options.DuplicateStartSamples &&
-			math.Abs(prior.Fine.FrequencyOffsetHz-candidate.FrequencyOffsetHz) <= options.DuplicateFrequencyHz {
+		if prior.Message.Callsign == candidateMessage.Callsign &&
+			math.Abs(prior.Fine.FrequencyOffsetHz-candidate.FrequencyOffsetHz) < 4.0 {
 			return true
 		}
 	}
