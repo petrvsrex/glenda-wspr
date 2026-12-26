@@ -59,7 +59,6 @@ type wsprdCandidateReport struct {
 	SoftSymbolRMS         float64                       `json:"soft_symbol_rms,omitempty"`
 	BlockTrials           []wsprd.BlockDecodeTrial      `json:"block_trials,omitempty"`
 	FineSyncAttempted     bool                          `json:"fine_sync_attempted"`
-	FineSyncAttempted     bool                          `json:"fine_sync_attempted"`
 	FECStatus             string                        `json:"fec_status"`
 	FECError              string                        `json:"fec_error,omitempty"`
 	FanoCompleted         bool                          `json:"fano_completed"`
@@ -217,7 +216,7 @@ func buildWSPRDecoderReport(filename string, options wsprd.DecoderOptions) (wspr
 			SoftSymbolRMS:         attempt.SoftSymbolRMS,
 			BlockTrials:           attempt.BlockTrials,
 			FineSyncAttempted:     attempt.FineSyncAttempted,
-			FineSyncAttempted:     attempt.FineSyncAttempted,
+
 			FanoMaxProgress:       attempt.FanoMaxProgress,
 			FECStatus:             fecStatus,
 			FECError:              attempt.Error,
