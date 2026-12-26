@@ -327,6 +327,11 @@ def run_one(
         "decoder": decoder,
         "file": wav_path.name,
         "reference_count": len(reference_records),
+        "unverifiable_reference_count": sum(
+            1 for reference in missed_reference
+            if reference.get("type") == 3
+            and wspr_callsign_hash15(reference.get("callsign")) is None
+        ),
         "independent_reference_count": len(independent_reference_records),
         "candidate_count": report.get("candidate_count", len(all_candidates)),
         "refined_candidates": report.get("refined_candidates", 0),
@@ -381,6 +386,7 @@ def summarize_run(max_candidates, results, skipped, decoder="legacy"):
         "files_processed": len(results),
         "files_skipped": len(skipped),
         "reference_messages": sum(item["reference_count"] for item in results),
+        "unverifiable_reference_messages": sum(item.get("unverifiable_reference_count", 0) for item in results),
         "candidate_count": sum(item["candidate_count"] for item in results),
         "refined_candidates": sum(item["refined_candidates"] for item in results),
         "glenda_valid_payloads": sum(item["glenda_valid_payloads"] for item in results),
@@ -486,6 +492,9 @@ def summarize_run(max_candidates, results, skipped, decoder="legacy"):
     totals["mean_candidate_quality_score"] = (
         sum(candidate_scores) / len(candidate_scores) if candidate_scores else None
     )
+    totals["verifiable_reference_messages"] = (
+        totals["reference_messages"] - totals["unverifiable_reference_messages"]
+    )
     totals["seconds_per_file"] = (
         totals["elapsed_seconds"] / len(results) if results else None
     )
@@ -493,11 +502,16 @@ def summarize_run(max_candidates, results, skipped, decoder="legacy"):
         100.0 * totals["confirmed_matches"] / totals["reference_messages"]
         if totals["reference_messages"] else None
     )
+    verifiable_coverage = (
+        100.0 * totals["confirmed_matches"] / totals["verifiable_reference_messages"]
+        if totals["verifiable_reference_messages"] else None
+    )
     return {
         "decoder": decoder,
         "max_candidates": max_candidates,
         "totals": totals,
         "reference_coverage_percent": coverage,
+        "verifiable_reference_coverage_percent": verifiable_coverage,
         "skipped_wav_files": skipped,
         "files": results,
     }
