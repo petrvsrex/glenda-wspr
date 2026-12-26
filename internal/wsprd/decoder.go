@@ -16,10 +16,11 @@ const (
 	wsprdDefaultPasses             = 3
 	wsprdDefaultMaxFineCandidates  = 24
 	wsprdDefaultMaxMessages        = 50
-	wsprdFirstPassMinSync          = 0.10
+	wsprdFirstPassMinSync          = 0.12
 	wsprdLaterPassMinSync          = 0.12
-	wsprdDuplicateFrequencyHz      = 0.75
-	wsprdDuplicateStartSampleLimit = 64
+	wsprdDeepPassMinSync           = 0.10
+	wsprdFineDuplicateFrequencyHz  = 0.05
+	wsprdFineDuplicateStartSamples = 16
 )
 
 // DecoderOptions configures the complete WSPR-2 receive path. Zero-valued
@@ -31,6 +32,7 @@ type DecoderOptions struct {
 	Fine                  FineSyncOptions   `json:"fine_sync"`
 	Fano                  FanoOptions       `json:"fano"`
 	BlockSizes            []int             `json:"block_sizes"`
+	JitterOffsets         []int             `json:"jitter_offsets"`
 	SymbolFactor          float64           `json:"symbol_factor"`
 	BitMetric             bool              `json:"bit_metric"`
 	MaxPasses             int               `json:"max_passes"`
@@ -38,35 +40,39 @@ type DecoderOptions struct {
 	MaxMessages           int               `json:"max_messages"`
 	FirstPassMinSync      float64           `json:"first_pass_min_sync"`
 	LaterPassMinSync      float64           `json:"later_pass_min_sync"`
+	DeepPassMinSync       float64           `json:"deep_pass_min_sync"`
 	DuplicateFrequencyHz  float64           `json:"duplicate_frequency_hz"`
 	DuplicateStartSamples int               `json:"duplicate_start_samples"`
 }
 
-// DefaultDecoderOptions returns a bounded, three-pass configuration. The
-// spectral acquisition pool follows wsprd's 200-candidate capacity; at most
-// 24 candidates per pass receive the more expensive fine synchronization.
-// This secondary cap is deliberately conservative for Glenda's slower targets.
+// DefaultDecoderOptions returns a three-pass wsprd-compatible configuration.
+// Spectral acquisition follows wsprd's 200-candidate pool. The 24-candidate
+// fine-sync shortlist is an explicit Glenda resource bound, not an upstream
+// wsprd limit. Timing jitter and pass-specific demodulation follow wsprd.c.
 func DefaultDecoderOptions() DecoderOptions {
 	return DecoderOptions{
 		Candidates:            DefaultCandidateOptions(),
 		Coarse:                DefaultCoarseSyncOptions(),
 		Fine:                  DefaultFineSyncOptions(),
 		Fano:                  DefaultFanoOptions(),
-		BlockSizes:            []int{1, 2, 3, 6, 9},
+		BlockSizes:            []int{1, 2, 3},
+		JitterOffsets:         defaultJitterOffsets(),
 		SymbolFactor:          wsprdDefaultSymbolFact,
 		MaxPasses:             wsprdDefaultPasses,
 		MaxFineCandidates:     wsprdDefaultMaxFineCandidates,
 		MaxMessages:           wsprdDefaultMaxMessages,
 		FirstPassMinSync:      wsprdFirstPassMinSync,
 		LaterPassMinSync:      wsprdLaterPassMinSync,
-		DuplicateFrequencyHz:  wsprdDuplicateFrequencyHz,
-		DuplicateStartSamples: wsprdDuplicateStartSampleLimit,
+		DeepPassMinSync:       wsprdDeepPassMinSync,
+		DuplicateFrequencyHz:  wsprdFineDuplicateFrequencyHz,
+		DuplicateStartSamples: wsprdFineDuplicateStartSamples,
 	}
 }
 
 // BlockDecodeTrial records one demodulation/FEC attempt for a candidate.
-// JitterSamples is zero in Stage 9A; Stage 9B will reuse this record for
-// additional timing hypotheses without collapsing them into separate messages.
+// JitterSamples records the additional baseband-sample offset tried by the
+// upstream wsprd timing-recovery loop. The trial uses FineSync.StartSample
+// plus this offset; zero is always attempted first.
 type BlockDecodeTrial struct {
 	JitterSamples   int     `json:"jitter_samples"`
 	BlockSize       int     `json:"block_size"`
@@ -202,7 +208,29 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 		Attempts: make([]CandidateAttempt, 0),
 	}
 
+	previousPassDecoded := 0
 	for pass := 0; pass < options.MaxPasses; pass++ {
+		// wsprd skips its second pass when the first pass found no valid
+		// decodes, but still runs the deep third pass.
+		if pass == 1 && previousPassDecoded == 0 && options.MaxPasses > 2 {
+			pass = 2
+			if pass >= options.MaxPasses {
+				break
+			}
+		}
+
+		passOptions := options
+		if pass == 2 {
+			// Upstream disables drift estimation for the deep block-demod pass.
+			passOptions.Coarse.MaxDriftHz = 0
+		}
+		minSync := passOptions.FirstPassMinSync
+		if pass == 1 {
+			minSync = passOptions.LaterPassMinSync
+		} else if pass >= 2 {
+			minSync = passOptions.DeepPassMinSync
+		}
+
 		passStats := DecodePassStats{Pass: pass}
 
 		// Recalculate all spectral data from the current residual. This is the
@@ -232,33 +260,13 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			break
 		}
 
-		coarse, err := FindCoarseSync(spectrogram, candidates, options.Coarse)
+		coarse, err := FindCoarseSync(spectrogram, candidates, passOptions.Coarse)
 		if err != nil {
 			return result, fmt.Errorf("pass %d: coarse synchronization: %w", pass, err)
 		}
-		minSync := options.FirstPassMinSync
-		if pass > 0 {
-			minSync = options.LaterPassMinSync
-		}
-		ordered := make([]CoarseSync, 0, len(coarse))
-		for _, sync := range coarse {
-			if sync.Sync < minSync {
-				result.Attempts = append(result.Attempts, CandidateAttempt{
-					Pass:           pass,
-					CandidateIndex: sync.CandidateIndex,
-					Candidate:      sync.Candidate,
-					CoarseSync:              sync.Sync,
-					CoarseStartSample:      sync.StartOffsetSamples,
-					CoarseTimeOffsetSeconds: sync.TimeOffsetSeconds,
-					CoarseFrequencyOffsetHz: sync.FrequencyOffsetHz,
-					CoarseDriftHz:           float64(sync.DriftHz),
-					CoarseValidSymbols:      sync.ValidSymbols,
-					Status:                  "below-coarse-sync-threshold",
-				})
-				continue
-			}
-			ordered = append(ordered, sync)
-		}
+		// minsync2 is applied after refinement. FindFineSync independently
+		// applies minsync1 (0.10) to decide whether its fine grid is searched.
+		ordered := append([]CoarseSync(nil), coarse...)
 		passStats.CoarseAboveThreshold = len(ordered)
 		sort.SliceStable(ordered, func(i, j int) bool {
 			if ordered[i].Sync == ordered[j].Sync {
@@ -327,7 +335,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			fineSeen = append(fineSeen, fine)
 
 			passStats.DecodeAttempts++
-			decoded, demodulated, blockSize, blockTrials, decodeErr := tryDecodeBlocks(working, fine, options)
+			decoded, demodulated, blockSize, decodeFine, blockTrials, decodeErr := tryDecodeBlocks(working, fine, options, pass)
 			attempt.BlockTrials = blockTrials
 			passStats.BlockDecodeTrials += len(blockTrials)
 			for _, trial := range blockTrials {
@@ -357,6 +365,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				continue
 			}
 			attempt.BlockSize = blockSize
+			attempt.StartSample = decodeFine.StartSample
 			attempt.SoftSymbolRMS = demodulated.RMS
 			attempt.FanoCompleted = true
 			attempt.FanoMetric = decoded.Metric
@@ -364,7 +373,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			attempt.FanoMaxProgress = decoded.MaxProgress
 			messageCopy := decoded.Message
 			attempt.Message = &messageCopy
-			if isDuplicateDecodedSignal(result.Messages, decoded.PayloadWord, fine, options) {
+			if isDuplicateDecodedSignal(result.Messages, decoded.PayloadWord, decodeFine, options) {
 				attempt.Status = "duplicate-message"
 				result.Attempts = append(result.Attempts, attempt)
 				continue
@@ -380,7 +389,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				Pass:            pass,
 				Candidate:       fine.Candidate,
 				Coarse:          coarseSync,
-				Fine:            fine,
+				Fine:            decodeFine,
 				Message:         decoded.Message,
 				PayloadWord:     decoded.PayloadWord,
 				BlockSize:       blockSize,
@@ -390,7 +399,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				FanoMaxProgress: decoded.MaxProgress,
 			}
 			if options.MaxPasses > 1 {
-				subtraction, subtractErr := SubtractDecodedSignal(working, fine, decoded.PayloadWord)
+				subtraction, subtractErr := SubtractDecodedSignal(working, decodeFine, decoded.PayloadWord)
 				if subtractErr != nil {
 					signal.SubtractionError = subtractErr.Error()
 				} else {
@@ -418,13 +427,11 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			}
 		}
 		result.Passes = append(result.Passes, passStats)
+		previousPassDecoded = passStats.Decoded
 
-		// wsprd skips the remaining subtraction passes if the first pass found
-		// no decodes. Later empty passes also cannot improve the residual.
-		if passStats.Decoded == 0 || passStats.Subtracted == 0 || len(result.Messages) >= options.MaxMessages {
-			break
-		}
-		if options.MaxPasses == 1 {
+		// Unlike a simple "stop on first empty pass" loop, wsprd may perform
+		// the deep third pass after an empty first or second pass.
+		if len(result.Messages) >= options.MaxMessages {
 			break
 		}
 	}
@@ -457,6 +464,11 @@ func normalizeDecoderOptions(options DecoderOptions) (DecoderOptions, error) {
 	} else {
 		options.BlockSizes = append([]int(nil), options.BlockSizes...)
 	}
+	if len(options.JitterOffsets) == 0 {
+		options.JitterOffsets = defaults.JitterOffsets
+	} else {
+		options.JitterOffsets = append([]int(nil), options.JitterOffsets...)
+	}
 	if options.SymbolFactor == 0 {
 		options.SymbolFactor = defaults.SymbolFactor
 	}
@@ -475,6 +487,9 @@ func normalizeDecoderOptions(options DecoderOptions) (DecoderOptions, error) {
 	if options.LaterPassMinSync == 0 {
 		options.LaterPassMinSync = defaults.LaterPassMinSync
 	}
+	if options.DeepPassMinSync == 0 {
+		options.DeepPassMinSync = defaults.DeepPassMinSync
+	}
 	if options.DuplicateFrequencyHz == 0 {
 		options.DuplicateFrequencyHz = defaults.DuplicateFrequencyHz
 	}
@@ -492,7 +507,8 @@ func normalizeDecoderOptions(options DecoderOptions) (DecoderOptions, error) {
 		return DecoderOptions{}, fmt.Errorf("maximum decoded messages must be between 1 and %d", wsprdDefaultMaxMessages)
 	}
 	if !finite(options.FirstPassMinSync) || options.FirstPassMinSync < -1 || options.FirstPassMinSync > 1 ||
-		!finite(options.LaterPassMinSync) || options.LaterPassMinSync < -1 || options.LaterPassMinSync > 1 {
+		!finite(options.LaterPassMinSync) || options.LaterPassMinSync < -1 || options.LaterPassMinSync > 1 ||
+		!finite(options.DeepPassMinSync) || options.DeepPassMinSync < -1 || options.DeepPassMinSync > 1 {
 		return DecoderOptions{}, errors.New("decoder sync thresholds must be finite values between -1 and 1")
 	}
 	if !finite(options.DuplicateFrequencyHz) || options.DuplicateFrequencyHz <= 0 || options.DuplicateFrequencyHz > 20 {
@@ -513,6 +529,16 @@ func normalizeDecoderOptions(options DecoderOptions) (DecoderOptions, error) {
 			return DecoderOptions{}, fmt.Errorf("duplicate noncoherent block size %d", size)
 		}
 		seenBlocks[size] = true
+	}
+	if len(options.JitterOffsets) == 0 || options.JitterOffsets[0] != 0 || len(options.JitterOffsets) > 17 {
+		return DecoderOptions{}, errors.New("jitter offsets must start with zero and contain between 1 and 17 entries")
+	}
+	seenJitter := make(map[int]bool, len(options.JitterOffsets))
+	for _, offset := range options.JitterOffsets {
+		if offset < -64 || offset > 64 || seenJitter[offset] {
+			return DecoderOptions{}, errors.New("jitter offsets must be unique values between -64 and 64 samples")
+		}
+		seenJitter[offset] = true
 	}
 	if _, err := normalizeFanoOptions(options.Fano); err != nil {
 		return DecoderOptions{}, fmt.Errorf("Fano options: %w", err)
@@ -557,64 +583,107 @@ func hasPositivePower(power [wsprdSpectrumFFTSize]float64) bool {
 	return false
 }
 
-func tryDecodeBlocks(baseband []complex64, fine FineSync, options DecoderOptions) (FanoResult, DemodulatedSymbols, int, []BlockDecodeTrial, error) {
+type blockDecodePlan struct {
+	BlockSize int
+	BitMetric bool
+}
+
+func decodeBlockPlan(pass int, options DecoderOptions) []blockDecodePlan {
+	// wsprd uses one-symbol noncoherent detection in the first two passes.
+	if pass < 2 {
+		return []blockDecodePlan{{BlockSize: 1, BitMetric: options.BitMetric}}
+	}
+
+	// Its final pass tries block sizes 1, 2 and 3, then retries one-symbol
+	// detection with bit-by-bit normalization (bitmetric=1).
+	plan := make([]blockDecodePlan, 0, len(options.BlockSizes)+1)
+	for _, size := range options.BlockSizes {
+		plan = append(plan, blockDecodePlan{BlockSize: size})
+	}
+	return append(plan, blockDecodePlan{BlockSize: 1, BitMetric: true})
+}
+
+func defaultJitterOffsets() []int {
+	// wsprd order: 0, -8, +8, -16, +16, ... -64, +64.
+	offsets := []int{0}
+	for magnitude := 8; magnitude <= 64; magnitude += 8 {
+		offsets = append(offsets, -magnitude, magnitude)
+	}
+	return offsets
+}
+
+func tryDecodeBlocks(baseband []complex64, fine FineSync, options DecoderOptions, pass int) (FanoResult, DemodulatedSymbols, int, FineSync, []BlockDecodeTrial, error) {
 	var lastErr error
 	var lastResult FanoResult
 	var lastDemodulated DemodulatedSymbols
 	lastBlock := 0
-	trials := make([]BlockDecodeTrial, 0, len(options.BlockSizes))
-	for _, blockSize := range options.BlockSizes {
-		trial := BlockDecodeTrial{BlockSize: blockSize, BitMetric: options.BitMetric}
-		demodulated, err := NoncoherentSequenceDetection(baseband, fine, NoncoherentOptions{
-			BlockSize:    blockSize,
-			SymbolFactor: options.SymbolFactor,
-			BitMetric:    options.BitMetric,
-		})
-		if err != nil {
-			trial.Status = "demod-error"
-			trial.Error = err.Error()
-			trials = append(trials, trial)
-			lastErr = fmt.Errorf("block size %d demodulation: %w", blockSize, err)
-			lastBlock = blockSize
-			continue
-		}
+	lastFine := fine
+	plan := decodeBlockPlan(pass, options)
+	trials := make([]BlockDecodeTrial, 0, len(plan)*len(options.JitterOffsets))
+	for _, block := range plan {
+		for _, jitter := range options.JitterOffsets {
+			jitteredFine := fine
+			jitteredFine.StartSample += jitter
+			jitteredFine.TimeOffsetSeconds += float64(jitter) / float64(WSPR2BasebandSampleRate)
+			trial := BlockDecodeTrial{
+				JitterSamples: jitter,
+				BlockSize:     block.BlockSize,
+				BitMetric:     block.BitMetric,
+			}
+			demodulated, err := NoncoherentSequenceDetection(baseband, jitteredFine, NoncoherentOptions{
+				BlockSize:    block.BlockSize,
+				SymbolFactor: options.SymbolFactor,
+				BitMetric:    block.BitMetric,
+			})
+			if err != nil {
+				trial.Status = "demod-error"
+				trial.Error = err.Error()
+				trials = append(trials, trial)
+				lastErr = fmt.Errorf("block size %d jitter %+d demodulation: %w", block.BlockSize, jitter, err)
+				lastBlock = block.BlockSize
+				lastFine = jitteredFine
+				continue
+			}
 
-		decoded, decodeErr := DecodeDemodulated(demodulated, options.Fano)
-		trial.RMS = demodulated.RMS
-		trial.FanoMetric = decoded.Metric
-		trial.FanoCycles = decoded.Cycles
-		trial.FanoMaxProgress = decoded.MaxProgress
-		trial.FanoCompleted = decoded.Cycles > 0 && !errors.Is(decodeErr, ErrFanoTimeout)
-		if decodeErr == nil {
-			trial.Status = "decoded"
+			decoded, decodeErr := DecodeDemodulated(demodulated, options.Fano)
+			trial.RMS = demodulated.RMS
+			trial.FanoMetric = decoded.Metric
+			trial.FanoCycles = decoded.Cycles
+			trial.FanoMaxProgress = decoded.MaxProgress
+			trial.FanoCompleted = decoded.Cycles > 0 && !errors.Is(decodeErr, ErrFanoTimeout)
+			if decodeErr == nil {
+				trial.Status = "decoded"
+				trials = append(trials, trial)
+				return decoded, demodulated, block.BlockSize, jitteredFine, trials, nil
+			}
+			switch {
+			case errors.Is(decodeErr, ErrFanoRMSBelowLimit):
+				trial.Status = "rms-rejected"
+			case errors.Is(decodeErr, ErrFanoTimeout):
+				trial.Status = "fano-timeout"
+			default:
+				trial.Status = "fano-rejected"
+			}
+			trial.Error = decodeErr.Error()
 			trials = append(trials, trial)
-			return decoded, demodulated, blockSize, trials, nil
+			lastErr = fmt.Errorf("block size %d jitter %+d Fano decode: %w", block.BlockSize, jitter, decodeErr)
+			lastResult = decoded
+			lastDemodulated = demodulated
+			lastBlock = block.BlockSize
+			lastFine = jitteredFine
 		}
-		switch {
-		case errors.Is(decodeErr, ErrFanoRMSBelowLimit):
-			trial.Status = "rms-rejected"
-		case errors.Is(decodeErr, ErrFanoTimeout):
-			trial.Status = "fano-timeout"
-		default:
-			trial.Status = "fano-rejected"
-		}
-		trial.Error = decodeErr.Error()
-		trials = append(trials, trial)
-		lastErr = fmt.Errorf("block size %d Fano decode: %w", blockSize, decodeErr)
-		lastResult = decoded
-		lastDemodulated = demodulated
-		lastBlock = blockSize
 	}
 	if lastErr == nil {
-		lastErr = errors.New("no noncoherent demodulation block sizes were configured")
+		lastErr = errors.New("no noncoherent demodulation block/jitter trials were configured")
 	}
-	return lastResult, lastDemodulated, lastBlock, trials, lastErr
+	return lastResult, lastDemodulated, lastBlock, lastFine, trials, lastErr
 }
 
 func findDuplicateFineSync(existing []FineSync, candidate FineSync, options DecoderOptions) (FineSync, bool) {
 	for _, prior := range existing {
-		if absInt(prior.StartSample-candidate.StartSample) <= options.DuplicateStartSamples &&
-			math.Abs(prior.FrequencyOffsetHz-candidate.FrequencyOffsetHz) <= options.DuplicateFrequencyHz {
+		// These strict limits match wsprd.c's same-peak test after refinement.
+		if absInt(prior.StartSample-candidate.StartSample) < options.DuplicateStartSamples &&
+			math.Abs(prior.FrequencyOffsetHz-candidate.FrequencyOffsetHz) < options.DuplicateFrequencyHz {
 			return prior, true
 		}
 	}
