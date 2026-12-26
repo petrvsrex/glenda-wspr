@@ -55,6 +55,11 @@ type wsprdCandidateReport struct {
 	FineSearchApplied     bool                          `json:"fine_search_applied"`
 	FineSyncScore         float64                       `json:"fine_sync_score"`
 	CoarseSyncScore       float64                       `json:"coarse_sync_score"`
+	CoarseStartSample      int                           `json:"coarse_start_sample"`
+	CoarseTimeOffsetSeconds float64                     `json:"coarse_time_offset_seconds"`
+	CoarseFrequencyOffsetHz float64                     `json:"coarse_frequency_offset_hz"`
+	CoarseDriftHz          float64                       `json:"coarse_drift_hz"`
+	CoarseValidSymbols     int                           `json:"coarse_valid_symbols"`
 	BlockSize             int                           `json:"block_size,omitempty"`
 	SoftSymbolRMS         float64                       `json:"soft_symbol_rms,omitempty"`
 	BlockTrials           []wsprd.BlockDecodeTrial      `json:"block_trials,omitempty"`
@@ -217,6 +222,11 @@ func buildWSPRDecoderReport(filename string, options wsprd.DecoderOptions) (wspr
 			FineSearchApplied:     attempt.FineSearchApplied,
 			FineSyncScore:         fineScore,
 			CoarseSyncScore:       attempt.CoarseSync,
+			CoarseStartSample:      attempt.CoarseStartSample,
+			CoarseTimeOffsetSeconds: attempt.CoarseTimeOffsetSeconds,
+			CoarseFrequencyOffsetHz: attempt.CoarseFrequencyOffsetHz,
+			CoarseDriftHz:          attempt.CoarseDriftHz,
+			CoarseValidSymbols:     attempt.CoarseValidSymbols,
 			BlockSize:             attempt.BlockSize,
 			SoftSymbolRMS:         attempt.SoftSymbolRMS,
 			BlockTrials:           attempt.BlockTrials,
