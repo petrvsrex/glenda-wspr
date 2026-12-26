@@ -390,7 +390,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 
 			// wsprd's nwat list contains only candidates above minsync2;
 			// weaker refined candidates do not participate in deduplication.
-			if fine.Sync <= minSync {
+			if float32(fine.Sync) <= float32(minSync) {
 				attempt.Status = "below-fine-sync-threshold"
 				result.Attempts = append(result.Attempts, attempt)
 				continue
@@ -408,7 +408,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			coarseSync := candidate.coarse
 			fine := candidate.fine
 			attempt := candidate.attempt
-			if fine.Sync <= minSync {
+			if float32(fine.Sync) <= float32(minSync) {
 				attempt.Status = "below-fine-sync-threshold"
 				result.Attempts = append(result.Attempts, attempt)
 				continue
