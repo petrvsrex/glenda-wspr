@@ -108,6 +108,14 @@ symbols. A positive signed metric favours encoded bit 1; `FanoLLR` converts the
 sign convention expected by Glenda's Fano decoder. The unsigned `Values`
 field mirrors wsprd's 0..255 symbol representation centred on 128.
 
+The oscillator recurrence, correlator accumulators, block combinations,
+soft-metric normalization and byte quantization use float32 intermediates to
+match the arithmetic types and rounding points in upstream `wsprd.c`.
+Double-precision expressions are retained only where the C source's double
+literals promote an expression before assigning it back to a float. Tests in
+`float32_parity_test.go` compare synchronization and soft-symbol results with
+a separate C-style float32 reference calculation.
+
 The fine search and demodulator are deliberately exposed as separate
 operations. This lets the caller compare block lengths and retain the sync/RMS
 measurements independently of FEC decoding. `FanoLLR` remains available for
