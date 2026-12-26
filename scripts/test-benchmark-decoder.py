@@ -139,6 +139,7 @@ class BenchmarkParserTests(unittest.TestCase):
                 "fine_synchronized": 2,
                 "decode_attempts": 2,
                 "block_decode_trials": 5,
+                "fano_decoded": 2,
                 "fec_decoded": 1,
                 "decoded": 1,
                 "subtracted": 1,
@@ -173,6 +174,7 @@ class BenchmarkParserTests(unittest.TestCase):
         self.assertEqual(run["totals"]["pass_totals"][0]["pass"], 1)
         self.assertEqual(run["totals"]["pass_totals"][0]["coarse_max_drift_hz"], 4)
         self.assertEqual(run["totals"]["pass_totals"][0]["block_decode_trials"], 5)
+        self.assertEqual(run["totals"]["pass_totals"][0]["fano_decoded"], 2)
         self.assertEqual(run["totals"]["pass_totals"][0]["fec_decoded"], 1)
         self.assertEqual(run["totals"]["decoder_configurations"][0]["max_fine_candidates"], 200)
         self.assertEqual(run["totals"]["decoder_configurations"][0]["jitter_offsets"], [0, -8, 8, -16, 16])
