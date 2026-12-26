@@ -66,7 +66,6 @@ type wsprdCandidateReport struct {
 	FanoMetricPerInputBit *float64                      `json:"fano_metric_per_input_bit"`
 	FanoCycles            uint32                        `json:"fano_cycles,omitempty"`
 	FanoMaxProgress       int                           `json:"fano_max_progress,omitempty"`
-	FanoMaxProgress       int                           `json:"fano_max_progress,omitempty"`
 	Subtraction           *wsprd.SignalSubtractionStats `json:"subtraction,omitempty"`
 	SubtractionError      string                        `json:"subtraction_error,omitempty"`
 	Message               *messageReport                `json:"message,omitempty"`
