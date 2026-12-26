@@ -390,6 +390,32 @@ def summarize_run(max_candidates, results, skipped, decoder="legacy"):
     totals["classification_counts"] = classification_counts
     totals["attempt_status_counts"] = dict(sorted(attempt_status_counts.items()))
 
+    # Summarize the upstream-style block/jitter search as well as payload
+    # coverage. These counts make it possible to spot a quick-mode run or a
+    # pass-strategy regression from the benchmark JSON alone.
+    block_trial_count = 0
+    jitter_trial_counts = {}
+    block_size_trial_counts = {}
+    bit_metric_trial_count = 0
+    for result in results:
+        for candidate in result["candidate_measurements"]:
+            for trial in candidate.get("block_trials", []):
+                block_trial_count += 1
+                jitter = str(trial.get("jitter_samples", 0))
+                block_size = str(trial.get("block_size", 0))
+                jitter_trial_counts[jitter] = jitter_trial_counts.get(jitter, 0) + 1
+                block_size_trial_counts[block_size] = block_size_trial_counts.get(block_size, 0) + 1
+                if trial.get("bit_metric"):
+                    bit_metric_trial_count += 1
+    totals["block_trial_count"] = block_trial_count
+    totals["jitter_trial_counts"] = dict(sorted(
+        jitter_trial_counts.items(), key=lambda item: int(item[0])
+    ))
+    totals["block_size_trial_counts"] = dict(sorted(
+        block_size_trial_counts.items(), key=lambda item: int(item[0])
+    ))
+    totals["bit_metric_trial_count"] = bit_metric_trial_count
+
     candidate_scores = [
         candidate["quality_score"]
         for result in results
