@@ -55,6 +55,24 @@ class BenchmarkParserTests(unittest.TestCase):
         self.assertEqual(unmatched, [])
         self.assertEqual(matches[0]["candidate"]["quality_score"], 0.9)
 
+    def test_type3_callsign_hash_matches_reference_vectors(self):
+        vectors = {
+            "K9AN": 27513,
+            "K1ABC": 6521,
+            "PD2K": 13664,
+            "W1AW": 5970,
+            "PJ4/K1ABC": 19735,
+            "K1ABC/P": 12544,
+            "K1ABC/12": 5418,
+            "K1ABC/QRP": 20647,
+            "DL1ABC": 23390,
+            "G4XYZ": 27086,
+            "ABCDEFGHIJKL": 9624,
+        }
+        for callsign, expected in vectors.items():
+            with self.subTest(callsign=callsign):
+                self.assertEqual(MODULE.wspr_callsign_hash15(callsign), expected)
+
     def test_type3_unknown_callsign_hash_is_not_confirmed(self):
         candidate = {
             "index": 1,
