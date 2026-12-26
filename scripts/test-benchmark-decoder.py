@@ -194,7 +194,8 @@ class BenchmarkParserTests(unittest.TestCase):
                 {
                     "index": 2,
                     "center_hz": 1500.1,
-                    "fec_status": "duplicate",
+                    "fec_status": "rejected",
+                    "attempt_status": "duplicate-hypothesis",
                     "message": {"type": 1, "callsign": "K1ABC", "locator": "FN42", "power_dbm": 37},
                 },
                 {
@@ -224,6 +225,7 @@ class BenchmarkParserTests(unittest.TestCase):
         self.assertEqual(totals["classification_counts"]["extra_unique_unverified"], 1)
         self.assertEqual(totals["classification_counts"]["duplicate_suppressed"], 1)
         self.assertEqual(totals["classification_counts"]["verified_false"], 0)
+        self.assertEqual(totals["attempt_status_counts"]["duplicate-hypothesis"], 1)
 
     def test_run_one_wsprd_uses_fine_candidate_limit_and_aggregate_count(self):
         fake_report = {
