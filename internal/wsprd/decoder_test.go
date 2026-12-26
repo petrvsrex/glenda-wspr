@@ -2,6 +2,7 @@
 package wsprd
 
 import (
+	"errors"
 	"math"
 	"testing"
 
@@ -117,6 +118,30 @@ func TestDecodeWSPR2SubtractionFindsSecondSignalOnNextPass(t *testing.T) {
 	}
 	if found[secondWord] < 1 {
 		t.Fatalf("weak signal decoded on pass %d, want a later pass", found[secondWord])
+	}
+}
+
+func TestTryDecodeBlocksStopsAfterFanoPayloadRejection(t *testing.T) {
+	// This is an encoded convolutional codeword, but word zero is not a valid
+	// WSPR Type 1/2/3 payload. wsprd stops the jitter loop after Fano succeeds.
+	baseband := make([]complex64, WSPR2BasebandSamples)
+	addSyntheticWSPR(baseband, wspr.EncodeWord(0), 768, 7.32421875, 2.0, 0.1)
+	fine := FineSync{
+		StartSample:       768,
+		FrequencyOffsetHz: 7.32421875,
+		DriftHz:           2.0,
+		Sync:              1.0,
+	}
+	options := DefaultDecoderOptions()
+	_, _, blockSize, jitter, trials, err := tryDecodeBlocks(baseband, fine, options, 0)
+	if !errors.Is(err, ErrInvalidWSPRPayload) {
+		t.Fatalf("decode error = %v, want ErrInvalidWSPRPayload", err)
+	}
+	if blockSize != 1 || jitter != 0 {
+		t.Fatalf("selected block/jitter = %d / %d, want 1 / 0", blockSize, jitter)
+	}
+	if len(trials) != 1 || trials[0].Status != "fano-decoded-invalid-payload" || !trials[0].FanoCompleted {
+		t.Fatalf("invalid payload should stop after its first successful Fano trial: %+v", trials)
 	}
 }
 
