@@ -73,6 +73,31 @@ class BenchmarkParserTests(unittest.TestCase):
             with self.subTest(callsign=callsign):
                 self.assertEqual(MODULE.wspr_callsign_hash15(callsign), expected)
 
+    def test_type3_hash_accepts_resolved_angle_bracket_callsigns(self):
+        vectors = {
+            "<K4AMQ>": 2299,
+            "<NJ0U/4>": 25989,
+            "<KJ4HTY>": 105,
+            "<KM4TLA>": 24639,
+        }
+        for callsign, expected in vectors.items():
+            with self.subTest(callsign=callsign):
+                self.assertEqual(MODULE.wspr_callsign_hash15(callsign), expected)
+
+        candidate = {
+            "index": 1,
+            "center_hz": 1590.0,
+            "message": {
+                "type": 3, "locator": "EM66QF", "power_dbm": 37,
+                "call_hash_15": 2299,
+            },
+        }
+        reference = {
+            "type": 3, "callsign": "<K4AMQ>", "locator": "EM66QF",
+            "power_dbm": 37, "frequency_hz": 1590.0,
+        }
+        self.assertTrue(MODULE.matches_reference(candidate, reference, 1.0))
+
     def test_type3_unknown_callsign_hash_is_not_confirmed(self):
         candidate = {
             "index": 1,
