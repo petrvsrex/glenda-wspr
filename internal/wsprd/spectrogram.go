@@ -73,8 +73,8 @@ func ComputePowerSpectrogram(baseband []complex64) (PowerSpectrogram, error) {
 				shifted -= wsprdSpectrumFFTSize
 			}
 			value := transformed[shifted]
-			re, im := float64(real(value)), float64(imag(value))
-			result.power[bin*frames+frame] = float32(re*re + im*im)
+			re, im := real(value), imag(value)
+			result.power[bin*frames+frame] = re*re + im*im
 		}
 	}
 	return result, nil

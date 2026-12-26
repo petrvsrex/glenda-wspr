@@ -46,10 +46,34 @@ func TestNormalizeSpectrumUsesThirtyPercentileNoiseFloor(t *testing.T) {
 	if got.NoiseLevel != 7 {
 		t.Fatalf("noise level %.6f, want 7", got.NoiseLevel)
 	}
+	wantMinSNR := float32(math.Pow(10.0, -8.0/10.0))
+	wantFloor := float64(float32(0.1 * float64(wantMinSNR)))
 	for i, value := range got.Normalized {
-		if math.Abs(value-0.1*0.15848931924611134) > 1e-12 {
-			t.Fatalf("normalized[%d] = %.12f, want floor", i, value)
+		if value != wantFloor {
+			t.Fatalf("normalized[%d] = %.12f, want float32 floor %.12f", i, value, wantFloor)
 		}
+	}
+}
+
+func TestNormalizeSpectrumUsesFloat32Smoothing(t *testing.T) {
+	var bins [wsprdSpectrumFFTSize]float64
+	for i := range bins {
+		bins[i] = 0.1
+	}
+
+	got, err := NormalizeSpectrum(bins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want float32
+	for i := 0; i < wsprdSpectrumSmooth; i++ {
+		want += float32(0.1)
+	}
+	if got.Smoothed[205] != float64(want) {
+		t.Fatalf("smoothed[205] = %.12g, want float32 accumulation %.12g", got.Smoothed[205], float64(want))
+	}
+	if got.NoiseLevel != float64(want) {
+		t.Fatalf("noise level %.12g, want float32 percentile %.12g", got.NoiseLevel, float64(want))
 	}
 }
 

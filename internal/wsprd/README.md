@@ -58,6 +58,14 @@ The candidate output limit may be set from 1 to 200. It is an output cap after
 frequency filtering and SNR sorting; the internal acquisition pool remains
 limited to 200 as in the upstream implementation.
 
+The spectrum path now retains upstream float32 rounding points for per-frame
+power, the seven-bin sum, the sorted noise estimate, normalized peak values,
+strict local-maximum comparisons, candidate frequency, and stored SNR. The
+public diagnostic structs keep float64 fields, but expose exact float64
+representations of the upstream float32 results. This narrows the numerical
+gap with `wsprd.c` before synchronization; the mixed-radix FFT itself is
+still not promised to be bit-identical to FFTW.
+
 This stage only finds and ranks spectral peaks. A peak is not yet a WSPR
 message. Timing, frequency and drift synchronization are the next stage.
 

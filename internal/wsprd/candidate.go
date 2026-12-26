@@ -89,26 +89,38 @@ func FindCandidates(spectrum Spectrum, options CandidateOptions) ([]Candidate, e
 		return nil, err
 	}
 
+	// wsprd stores the normalized spectrum and candidate measurements as
+	// float. Re-round public float64 values here as well, so callers that build
+	// a Spectrum directly still get the same strict-peak and threshold rules.
+	var normalized [wsprdSpectrumBins]float32
+	for bin, power := range spectrum.Normalized {
+		normalized[bin] = float32(power)
+	}
+	minimumPeakPower := float32(WSPR2MinimumPeakPower)
+
 	acquired := make([]Candidate, 0, WSPR2MaximumAcquisitionCandidates)
 	for bin := 1; bin < wsprdSpectrumBins-1 && len(acquired) < WSPR2MaximumAcquisitionCandidates; bin++ {
-		power := spectrum.Normalized[bin]
-		if power > spectrum.Normalized[bin-1] && power > spectrum.Normalized[bin+1] {
-			acquired = append(acquired, makeCandidate(bin, power))
+		power := normalized[bin]
+		if power > normalized[bin-1] && power > normalized[bin+1] {
+			acquired = append(acquired, makeCandidate(bin, float64(power)))
 		}
 	}
 
 	if options.MoreCandidates {
 		for bin := 0; bin < wsprdSpectrumBins && len(acquired) < WSPR2MaximumAcquisitionCandidates; bin += 3 {
-			power := spectrum.Normalized[bin]
-			if power > WSPR2MinimumPeakPower {
-				acquired = append(acquired, makeCandidate(bin, power))
+			power := normalized[bin]
+			if power > minimumPeakPower {
+				acquired = append(acquired, makeCandidate(bin, float64(power)))
 			}
 		}
 	}
 
+	minOffset := float32(options.MinOffsetHz)
+	maxOffset := float32(options.MaxOffsetHz)
 	filtered := acquired[:0]
 	for _, candidate := range acquired {
-		if candidate.FrequencyOffsetHz >= options.MinOffsetHz && candidate.FrequencyOffsetHz <= options.MaxOffsetHz {
+		frequency := float32(candidate.FrequencyOffsetHz)
+		if frequency >= minOffset && frequency <= maxOffset {
 			filtered = append(filtered, candidate)
 		}
 	}
@@ -126,11 +138,16 @@ func FindCandidates(spectrum Spectrum, options CandidateOptions) ([]Candidate, e
 }
 
 func makeCandidate(bin int, relativePower float64) Candidate {
+	power := float32(relativePower)
+	binWidth := float32(WSPR2FrequencyBinWidthHz)
+	frequency := float32(float32(bin-205) * binWidth)
+	// log10 is double in C; the result is assigned to the float snr member.
+	snr := float32(10*math.Log10(float64(power)) - float64(float32(WSPR2SNRBandwidthCorrectionDB)))
 	return Candidate{
 		Bin:               bin,
-		FrequencyOffsetHz: float64(bin-205) * WSPR2FrequencyBinWidthHz,
-		SignalToNoiseDB:   10*math.Log10(relativePower) - WSPR2SNRBandwidthCorrectionDB,
-		RelativePower:     relativePower,
+		FrequencyOffsetHz: float64(frequency),
+		SignalToNoiseDB:   float64(snr),
+		RelativePower:     float64(power),
 	}
 }
 
