@@ -157,7 +157,7 @@ func FindFineSync(baseband []complex64, coarse CoarseSync, options FineSyncOptio
 	}
 
 	// The upstream fine-grid search is conditional on minsync1 (default 0.10).
-	if result.Sync > options.MinSyncForFineSearch {
+	if float32(result.Sync) > float32(options.MinSyncForFineSearch) {
 		bestLag, bestSync, err = searchTimeLags(
 			baseband,
 			result.StartSample,
