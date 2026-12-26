@@ -60,7 +60,7 @@ func makeWSPRReferenceCFloat(channelSymbols []byte, frequency, drift float64) []
 		dphi := float32(float64(twopidt) * (
 			float64(f0) +
 				(float64(drift0)/2.0)*(float64(float32(i))-half)/half +
-				(float64(cs)-1.5)*float64(df),
+				(float64(cs)-1.5)*float64(df)
 		))
 		for j := 0; j < wsprdSubtractSymbolSamples; j++ {
 			index := i*wsprdSubtractSymbolSamples + j
