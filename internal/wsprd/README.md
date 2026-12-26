@@ -109,10 +109,44 @@ sign convention expected by Glenda's Fano decoder. The unsigned `Values`
 field mirrors wsprd's 0..255 symbol representation centred on 128.
 
 The fine search and demodulator are deliberately exposed as separate
-operations. This lets the caller compare block lengths, apply sync/RMS quality
-thresholds, and choose the FEC decoder without mixing those policies into the
-signal-processing routines.
+operations. This lets the caller compare block lengths and retain the sync/RMS
+measurements independently of FEC decoding. `FanoLLR` remains available for
+comparison with the earlier experimental decoder; the wsprd port consumes the
+unsigned `Values` bytes directly.
 
 The implementation is based on the `sync_and_demodulate()` and
 `noncoherent_sequence_detection()` routines in the current official source:
 https://github.com/WSJTX/wsjtx/blob/master/lib/wsprd/wsprd.c.
+
+## Stage 5: WSPR Fano decoding and payload validation
+
+`DecodeDemodulated` and `DecodeSoftSymbols` port the soft-decision Fano
+sequential decoder from upstream `fano.c`. The port retains the Layland-
+Lushbaugh rate-1/2, K=32 convolutional code (`0xf2d05351` and
+`0xe4613c47`), the 31-bit zero tail, the four branch metrics per trellis
+step, the best/second-best branch ordering, threshold tightening and
+backtracking rules, and the upstream cycle budget.
+
+The Fano branch metrics use `metric_tables[2]` from upstream
+`metric_tables.c` (the simulated 2-FSK, Es/No=6 dB table). As in `wsprd.c`,
+the two 256-entry integer tables are calculated with a default bias of 0.45:
+`round(10*(table[i]-bias))` and
+`round(10*(table[255-i]-bias))`. The default threshold step is 60 and the
+maximum work budget is 10,000 cycles per trellis input bit (81 input bits).
+
+`DecodeDemodulated` first applies wsprd's default soft-symbol RMS gate
+(`52*(50/64) = 40.625` for the default symbol normalization factor of 50).
+It then deinterleaves the 162 unsigned soft bytes, runs Fano over 81 input
+bits, extracts the 50-bit payload, and calls `wspr.UnpackWord` to validate and
+unpack Type 1, Type 2, or Type 3 messages. `DecodeSoftSymbols` performs the
+same deinterleaving, FEC and payload validation without applying the RMS gate.
+
+`FanoResult` exposes the decoded payload, unpacked message, final path metric,
+cycle count, maximum trellis progress, decoded bytes, and input RMS. Timeout
+and invalid-payload errors are reported separately, while retaining available
+decoder diagnostics in the returned result.
+
+The Fano algorithm originates with Phil Karn, KA9Q (1994), with minor
+modifications by Joe Taylor, K1JT, in WSJT-X. This Go implementation is based
+on the current official `lib/wsprd/fano.c`; the calibration table is based on
+`lib/wsprd/metric_tables.c`. Both are distributed under GPL-3.0-or-later.
