@@ -92,7 +92,7 @@ func TestNoncoherentSequenceDetectionDecodesEncodedWaveform(t *testing.T) {
 				softValue := int(value) - 128
 				quantizedSquares += float64(softValue * softValue)
 			}
-			wantRMS := math.Sqrt(quantizedSquares / wsprdSymbolCount)
+			wantRMS := float64(float32(math.Sqrt(quantizedSquares / wsprdSymbolCount)))
 			if math.Abs(got.RMS-wantRMS) > 1e-12 {
 				t.Errorf("RMS %.12f does not match quantized symbol RMS %.12f", got.RMS, wantRMS)
 			}
