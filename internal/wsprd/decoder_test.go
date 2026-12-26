@@ -50,6 +50,10 @@ func TestDecodeWSPR2FindsSingleEncodedSignal(t *testing.T) {
 	if !decodedAttempt.FineSyncAttempted || decodedAttempt.FineSearchApplied != got.Messages[0].Fine.FineSearchApplied {
 		t.Errorf("fine-sync diagnostics do not match decoded signal: %+v", decodedAttempt)
 	}
+	if decodedAttempt.CoarseStartSample <= 0 || decodedAttempt.CoarseValidSymbols <= 0 ||
+		decodedAttempt.CoarseFrequencyOffsetHz == 0 {
+		t.Errorf("incomplete coarse-sync diagnostics: %+v", decodedAttempt)
+	}
 	if len(decodedAttempt.BlockTrials) != 1 || decodedAttempt.BlockTrials[0].Status != "decoded" {
 		t.Fatalf("expected one successful block trial, got %+v", decodedAttempt.BlockTrials)
 	}
