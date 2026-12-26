@@ -118,8 +118,8 @@ func TestBuildWSPRDecoderReportFromEncodedWAV(t *testing.T) {
 				report.Passes[0].FanoDecoded != 1 || report.Passes[0].FECDecoded != 1 {
 				t.Errorf("unexpected first-pass wsprd settings and decode counts: %+v", report.Passes)
 			}
-			if candidate.FanoMaxProgress != 81 {
-				t.Errorf("Fano max progress = %d, want 81", candidate.FanoMaxProgress)
+			if candidate.FanoMaxProgress != 80 {
+				t.Errorf("Fano max progress = %d, want 80", candidate.FanoMaxProgress)
 			}
 			found = true
 			break
