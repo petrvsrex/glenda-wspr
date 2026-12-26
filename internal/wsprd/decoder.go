@@ -336,6 +336,12 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				result.Attempts = append(result.Attempts, attempt)
 				continue
 			}
+			attempt.BlockSize = blockSize
+			attempt.SoftSymbolRMS = demodulated.RMS
+			attempt.FanoCompleted = true
+			attempt.FanoMetric = decoded.Metric
+			attempt.FanoCycles = decoded.Cycles
+			attempt.FanoMaxProgress = decoded.MaxProgress
 			messageCopy := decoded.Message
 			attempt.Message = &messageCopy
 			if isDuplicateDecodedSignal(result.Messages, decoded.PayloadWord, fine, options) {
