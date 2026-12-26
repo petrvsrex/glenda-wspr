@@ -64,23 +64,46 @@ func DefaultDecoderOptions() DecoderOptions {
 	}
 }
 
-// CandidateAttempt records the outcome of processing one candidate in one
-// pass. Failed and duplicate candidates remain visible for diagnostics.
+// BlockDecodeTrial records one demodulation/FEC attempt for a candidate.
+// JitterSamples is zero in Stage 9A; Stage 9B will reuse this record for
+// additional timing hypotheses without collapsing them into separate messages.
+type BlockDecodeTrial struct {
+	JitterSamples   int     `json:"jitter_samples"`
+	BlockSize       int     `json:"block_size"`
+	BitMetric       bool    `json:"bit_metric"`
+	RMS             float64 `json:"soft_symbol_rms,omitempty"`
+	FanoCompleted   bool    `json:"fano_completed"`
+	FanoMetric      int     `json:"fano_path_metric,omitempty"`
+	FanoCycles      uint32  `json:"fano_cycles,omitempty"`
+	FanoMaxProgress int     `json:"fano_max_progress,omitempty"`
+	Status          string  `json:"status"`
+	Error           string  `json:"error,omitempty"`
+}
+
+// CandidateAttempt records the outcome of processing one acquired spectral
+// candidate in one pass. Every acquired candidate is retained, including
+// coarse-sync rejects and candidates outside the fine-sync shortlist.
 type CandidateAttempt struct {
-	Pass              int                  `json:"pass"`
-	CandidateIndex    int                  `json:"candidate_index"`
-	Candidate         Candidate            `json:"candidate"`
-	CoarseSync        float64              `json:"coarse_sync"`
-	FineSync          float64              `json:"fine_sync,omitempty"`
-	StartSample       int                  `json:"start_sample,omitempty"`
-	FrequencyOffsetHz float64              `json:"frequency_offset_hz,omitempty"`
-	DriftHz           float64              `json:"drift_hz,omitempty"`
-	BlockSize         int                  `json:"block_size,omitempty"`
-	FanoMetric        int                  `json:"fano_metric,omitempty"`
-	FanoCycles        uint32               `json:"fano_cycles,omitempty"`
-	Message           *wspr.DecodedMessage `json:"message,omitempty"`
-	Status            string               `json:"status"`
-	Error             string               `json:"error,omitempty"`
+	Pass               int                  `json:"pass"`
+	CandidateIndex     int                  `json:"candidate_index"`
+	Candidate          Candidate            `json:"candidate"`
+	CoarseSync         float64              `json:"coarse_sync"`
+	FineSyncAttempted  bool                 `json:"fine_sync_attempted"`
+	FineSearchApplied  bool                 `json:"fine_search_applied"`
+	FineSync           float64              `json:"fine_sync,omitempty"`
+	StartSample        int                  `json:"start_sample,omitempty"`
+	FrequencyOffsetHz  float64              `json:"frequency_offset_hz,omitempty"`
+	DriftHz            float64              `json:"drift_hz,omitempty"`
+	BlockSize          int                  `json:"block_size,omitempty"`
+	SoftSymbolRMS      float64              `json:"soft_symbol_rms,omitempty"`
+	FanoCompleted      bool                 `json:"fano_completed"`
+	FanoMetric         int                  `json:"fano_metric,omitempty"`
+	FanoCycles         uint32               `json:"fano_cycles,omitempty"`
+	FanoMaxProgress    int                  `json:"fano_max_progress,omitempty"`
+	BlockTrials        []BlockDecodeTrial   `json:"block_trials,omitempty"`
+	Message            *wspr.DecodedMessage `json:"message,omitempty"`
+	Status             string               `json:"status"`
+	Error              string               `json:"error,omitempty"`
 }
 
 // DecodedSignal contains one accepted WSPR message and the measurements used
@@ -107,8 +130,12 @@ type DecodePassStats struct {
 	Pass                 int    `json:"pass"`
 	CandidatesAcquired   int    `json:"candidates_acquired"`
 	CoarseAboveThreshold int    `json:"coarse_above_threshold"`
+	FineSyncAttempts     int    `json:"fine_sync_attempts"`
 	FineSynchronized     int    `json:"fine_synchronized"`
 	DecodeAttempts       int    `json:"decode_attempts"`
+	BlockDecodeTrials    int    `json:"block_decode_trials"`
+	FanoTimeouts         int    `json:"fano_timeouts"`
+	RMSRejected          int    `json:"rms_rejected"`
 	Decoded              int    `json:"decoded"`
 	Subtracted           int    `json:"subtracted"`
 	StopReason           string `json:"stop_reason,omitempty"`
@@ -210,9 +237,17 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 		}
 		ordered := make([]CoarseSync, 0, len(coarse))
 		for _, sync := range coarse {
-			if sync.Sync >= minSync {
-				ordered = append(ordered, sync)
+			if sync.Sync < minSync {
+				result.Attempts = append(result.Attempts, CandidateAttempt{
+					Pass:           pass,
+					CandidateIndex: sync.CandidateIndex,
+					Candidate:      sync.Candidate,
+					CoarseSync:     sync.Sync,
+					Status:         "below-coarse-sync-threshold",
+				})
+				continue
 			}
+			ordered = append(ordered, sync)
 		}
 		passStats.CoarseAboveThreshold = len(ordered)
 		sort.SliceStable(ordered, func(i, j int) bool {
@@ -222,6 +257,15 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			return ordered[i].Sync > ordered[j].Sync
 		})
 		if len(ordered) > options.MaxFineCandidates {
+			for _, skipped := range ordered[options.MaxFineCandidates:] {
+				result.Attempts = append(result.Attempts, CandidateAttempt{
+					Pass:           pass,
+					CandidateIndex: skipped.CandidateIndex,
+					Candidate:      skipped.Candidate,
+					CoarseSync:     skipped.Sync,
+					Status:         "fine-sync-limit",
+				})
+			}
 			ordered = ordered[:options.MaxFineCandidates]
 		}
 
@@ -234,6 +278,8 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				CoarseSync:     coarseSync.Sync,
 				Status:         "fine-sync-pending",
 			}
+			attempt.FineSyncAttempted = true
+			passStats.FineSyncAttempts++
 			fine, fineErr := FindFineSync(working, coarseSync, options.Fine)
 			if fineErr != nil {
 				attempt.Status = "fine-sync-error"
@@ -241,6 +287,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				result.Attempts = append(result.Attempts, attempt)
 				continue
 			}
+			attempt.FineSearchApplied = fine.FineSearchApplied
 			attempt.FineSync = fine.Sync
 			attempt.StartSample = fine.StartSample
 			attempt.FrequencyOffsetHz = fine.FrequencyOffsetHz
@@ -260,7 +307,26 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			fineSeen = append(fineSeen, fine)
 
 			passStats.DecodeAttempts++
-			decoded, demodulated, blockSize, decodeErr := tryDecodeBlocks(working, fine, options)
+			decoded, demodulated, blockSize, blockTrials, decodeErr := tryDecodeBlocks(working, fine, options)
+			attempt.BlockTrials = blockTrials
+			passStats.BlockDecodeTrials += len(blockTrials)
+			for _, trial := range blockTrials {
+				switch trial.Status {
+				case "fano-timeout":
+					passStats.FanoTimeouts++
+				case "rms-rejected":
+					passStats.RMSRejected++
+				}
+			}
+			if len(blockTrials) > 0 {
+				last := blockTrials[len(blockTrials)-1]
+				attempt.BlockSize = last.BlockSize
+				attempt.SoftSymbolRMS = last.RMS
+				attempt.FanoCompleted = last.FanoCompleted
+				attempt.FanoMetric = last.FanoMetric
+				attempt.FanoCycles = last.FanoCycles
+				attempt.FanoMaxProgress = last.FanoMaxProgress
+			}
 			if decodeErr != nil {
 				attempt.Status = "demod-or-fano-rejected"
 				attempt.Error = decodeErr.Error()
@@ -270,10 +336,6 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				result.Attempts = append(result.Attempts, attempt)
 				continue
 			}
-
-			attempt.BlockSize = blockSize
-			attempt.FanoMetric = decoded.Metric
-			attempt.FanoCycles = decoded.Cycles
 			messageCopy := decoded.Message
 			attempt.Message = &messageCopy
 			if isDuplicateDecodedSignal(result.Messages, decoded.PayloadWord, fine, options) {
@@ -341,6 +403,12 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 		}
 	}
 
+	sort.SliceStable(result.Attempts, func(i, j int) bool {
+		if result.Attempts[i].Pass != result.Attempts[j].Pass {
+			return result.Attempts[i].Pass < result.Attempts[j].Pass
+		}
+		return result.Attempts[i].CandidateIndex < result.Attempts[j].CandidateIndex
+	})
 	return result, nil
 }
 
@@ -463,32 +531,58 @@ func hasPositivePower(power [wsprdSpectrumFFTSize]float64) bool {
 	return false
 }
 
-func tryDecodeBlocks(baseband []complex64, fine FineSync, options DecoderOptions) (FanoResult, DemodulatedSymbols, int, error) {
+func tryDecodeBlocks(baseband []complex64, fine FineSync, options DecoderOptions) (FanoResult, DemodulatedSymbols, int, []BlockDecodeTrial, error) {
 	var lastErr error
+	var lastResult FanoResult
+	var lastDemodulated DemodulatedSymbols
 	lastBlock := 0
+	trials := make([]BlockDecodeTrial, 0, len(options.BlockSizes))
 	for _, blockSize := range options.BlockSizes {
+		trial := BlockDecodeTrial{BlockSize: blockSize, BitMetric: options.BitMetric}
 		demodulated, err := NoncoherentSequenceDetection(baseband, fine, NoncoherentOptions{
 			BlockSize:    blockSize,
 			SymbolFactor: options.SymbolFactor,
 			BitMetric:    options.BitMetric,
 		})
 		if err != nil {
+			trial.Status = "demod-error"
+			trial.Error = err.Error()
+			trials = append(trials, trial)
 			lastErr = fmt.Errorf("block size %d demodulation: %w", blockSize, err)
 			lastBlock = blockSize
 			continue
 		}
-		decoded, err := DecodeDemodulated(demodulated, options.Fano)
-		if err != nil {
-			lastErr = fmt.Errorf("block size %d Fano decode: %w", blockSize, err)
-			lastBlock = blockSize
-			continue
+
+		decoded, decodeErr := DecodeDemodulated(demodulated, options.Fano)
+		trial.RMS = demodulated.RMS
+		trial.FanoMetric = decoded.Metric
+		trial.FanoCycles = decoded.Cycles
+		trial.FanoMaxProgress = decoded.MaxProgress
+		trial.FanoCompleted = decoded.Cycles > 0 && !errors.Is(decodeErr, ErrFanoTimeout)
+		if decodeErr == nil {
+			trial.Status = "decoded"
+			trials = append(trials, trial)
+			return decoded, demodulated, blockSize, trials, nil
 		}
-		return decoded, demodulated, blockSize, nil
+		switch {
+		case errors.Is(decodeErr, ErrFanoRMSBelowLimit):
+			trial.Status = "rms-rejected"
+		case errors.Is(decodeErr, ErrFanoTimeout):
+			trial.Status = "fano-timeout"
+		default:
+			trial.Status = "fano-rejected"
+		}
+		trial.Error = decodeErr.Error()
+		trials = append(trials, trial)
+		lastErr = fmt.Errorf("block size %d Fano decode: %w", blockSize, decodeErr)
+		lastResult = decoded
+		lastDemodulated = demodulated
+		lastBlock = blockSize
 	}
 	if lastErr == nil {
 		lastErr = errors.New("no noncoherent demodulation block sizes were configured")
 	}
-	return FanoResult{}, DemodulatedSymbols{}, lastBlock, lastErr
+	return lastResult, lastDemodulated, lastBlock, trials, lastErr
 }
 
 func findDuplicateFineSync(existing []FineSync, candidate FineSync, options DecoderOptions) (FineSync, bool) {
