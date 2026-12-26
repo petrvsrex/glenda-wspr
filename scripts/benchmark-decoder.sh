@@ -8,7 +8,12 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 WAV_DIR=${1:-testwavs}
 REFERENCE_DIR=${2:-testdata/reference}
-GLENDA_WSPR=${GLENDA_WSPR:-$ROOT/glenda-wspr}
+GLENDA_WSPR_OVERRIDE=${GLENDA_WSPR:-}
+if [ -z "$GLENDA_WSPR_OVERRIDE" ]; then
+    GLENDA_WSPR="$ROOT/glenda-wspr"
+else
+    GLENDA_WSPR=$GLENDA_WSPR_OVERRIDE
+fi
 
 cd "$ROOT"
 
@@ -17,9 +22,18 @@ if ! command -v python3 >/dev/null 2>&1; then
     exit 1
 fi
 
-if [ ! -x "$GLENDA_WSPR" ]; then
-    echo "Building glenda-wspr..."
+if [ -z "$GLENDA_WSPR_OVERRIDE" ]; then
+    # Always rebuild the default binary. An executable left by an earlier
+    # checkout may not contain the decoder changes being benchmarked.
+    if ! command -v go >/dev/null 2>&1; then
+        echo "go is required to build the current benchmark binary" >&2
+        exit 1
+    fi
+    echo "Building current glenda-wspr..."
     go build -o "$GLENDA_WSPR" ./cmd/glenda-wspr
+elif [ ! -x "$GLENDA_WSPR" ]; then
+    echo "GLENDA_WSPR does not name an executable: $GLENDA_WSPR" >&2
+    exit 1
 fi
 
 set -- \
