@@ -113,8 +113,10 @@ func TestBuildWSPRDecoderReportFromEncodedWAV(t *testing.T) {
 				t.Errorf("first successful synthetic decode selected jitter %+d; want zero-offset first trial", candidate.SelectedJitterSamples)
 			}
 			if len(report.Passes) != 1 || report.Passes[0].CoarseMaxDriftHz != 4 ||
-				report.Passes[0].MinSyncThreshold != 0.12 {
-				t.Errorf("unexpected first-pass wsprd settings: %+v", report.Passes)
+				report.Passes[0].FineDriftRangeHz != 0.5 ||
+				report.Passes[0].MinSyncThreshold != 0.12 ||
+				report.Passes[0].FanoDecoded != 1 || report.Passes[0].FECDecoded != 1 {
+				t.Errorf("unexpected first-pass wsprd settings and decode counts: %+v", report.Passes)
 			}
 			if candidate.FanoMaxProgress != 81 {
 				t.Errorf("Fano max progress = %d, want 81", candidate.FanoMaxProgress)
