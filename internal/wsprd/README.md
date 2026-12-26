@@ -198,18 +198,26 @@ fine-grid refinement gate defaults to 0.10; the post-refinement candidate
 threshold is 0.12 on passes 1 and 2, and 0.10 on the deep third pass.
 
 The first two passes use one-symbol noncoherent detection. The third pass
-disables coarse drift search and tries block sizes 1, 2 and 3, followed by a
-one-symbol retry with bit-by-bit normalization. Each block configuration uses
-wsprd's timing-jitter sequence: 0, -8, +8, -16, +16, through -64 and +64
-baseband samples. The first valid Fano/payload decode is accepted. Its
-coherent signal component is subtracted from the private working baseband
-before the next pass recalculates the spectrum. If the first pass finds no
-valid decode, wsprd skips its second pass but still runs the deep third pass.
+disables coarse and local drift refinement and tries block sizes 1, 2 and 3,
+followed by a one-symbol retry with bit-by-bit normalization. Each block
+configuration uses wsprd's timing-jitter sequence: 0, -8, +8, -16, +16,
+through -64 and +64 baseband samples. The first successful Fano decode ends
+the block/jitter search, even if the subsequent WSPR payload sanity check
+rejects the decoded bits.
+
+The pass counter therefore distinguishes Fano completions from valid unpacked
+WSPR payloads. A Fano completion, not the number of printed/unique messages,
+controls whether the second pass is skipped. Valid payloads are reconstructed
+and subtracted using the unjittered refined timing estimate; jitter is used
+only while producing soft symbols. A valid signal is subtracted before output
+duplicate suppression.
 
 The default is three passes and 50 output messages. A single-pass
 configuration disables subtraction. `-wsprd-quick` at the CLI retains only
 the zero-jitter trial; it is intended for diagnostics and is not the
-representative benchmark mode.
+representative benchmark mode. The representative 66-recording benchmark
+uses all 200 fine-sync candidates, the wideband +/-150 Hz range, and full
+timing-jitter recovery.
 
 `DecoderResult` includes accepted messages, per-pass counters, and candidate
 attempt diagnostics, including each block/jitter trial. Independent WSJT-X
