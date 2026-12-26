@@ -331,6 +331,7 @@ def run_one(
         "matches": matches,
         "missed_reference": missed_reference,
         "unmatched_glenda": unmatched_glenda,
+        "passes": report.get("passes", []),
         # Includes every candidate, including candidates that did not produce
         # a valid payload. Matched candidates retain all the same measurements.
         "candidate_measurements": all_candidates,
@@ -415,6 +416,33 @@ def summarize_run(max_candidates, results, skipped, decoder="legacy"):
         block_size_trial_counts.items(), key=lambda item: int(item[0])
     ))
     totals["bit_metric_trial_count"] = bit_metric_trial_count
+
+    pass_totals = {}
+    pass_fields = (
+        "candidates_acquired",
+        "fine_grid_searches",
+        "fine_sync_attempts",
+        "fine_synchronized",
+        "decode_attempts",
+        "block_decode_trials",
+        "fec_decoded",
+        "decoded",
+        "subtracted",
+    )
+    for result in results:
+        for pass_stats in result.get("passes", []):
+            pass_number = int(pass_stats.get("pass", 0)) + 1
+            aggregate = pass_totals.setdefault(pass_number, {
+                "pass": pass_number,
+                "files_with_pass": 0,
+                "coarse_max_drift_hz": pass_stats.get("coarse_max_drift_hz"),
+                "min_sync_threshold": pass_stats.get("min_sync_threshold"),
+                **{field: 0 for field in pass_fields},
+            })
+            aggregate["files_with_pass"] += 1
+            for field in pass_fields:
+                aggregate[field] += int(pass_stats.get(field, 0) or 0)
+    totals["pass_totals"] = [pass_totals[key] for key in sorted(pass_totals)]
 
     candidate_scores = [
         candidate["quality_score"]
