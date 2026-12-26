@@ -13,7 +13,7 @@ func TestFindCoarseSyncFindsFrequencyTimeAndDrift(t *testing.T) {
 		frames      = 359
 		timeBin     = 5
 		initialBin  = 260
-		actualBin   = 261
+		actualBin   = 262
 		actualDrift = 2
 	)
 	spectrogram := syntheticSyncSpectrogram(frames, timeBin, actualBin, actualDrift)
@@ -130,10 +130,11 @@ func syntheticSyncSpectrogram(frames, timeBin, frequencyBin, drift int) PowerSpe
 		}
 		driftOffset := ((float64(symbol) - 81.0) / 81.0) * float64(drift) / (2.0 * wsprdBasebandBinHz)
 		center := int(float64(frequencyBin) + driftOffset)
-		strongBin := center - 3
-		if syncBit == 1 {
-			strongBin = center - 1
-		}
+		// Alternate data bits so the test distinguishes the correct carrier
+		// bin from the two-tone ambiguity of an all-zero data pattern.
+		dataBit := symbol % 2
+		tone := int(syncBit) + 2*dataBit
+		strongBin := center + 2*tone - 3
 		if strongBin >= 0 && strongBin < wsprdSpectrumFFTSize {
 			spectrogram.power[strongBin*frames+frame] = 10000
 		}

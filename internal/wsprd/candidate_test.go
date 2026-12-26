@@ -6,6 +6,12 @@ import (
 	"testing"
 )
 
+func TestWSPR2SNRCorrectionMatchesUpstream(t *testing.T) {
+	if WSPR2SNRBandwidthCorrectionDB != 26.3 {
+		t.Fatalf("WSPR-2 SNR correction %.1f dB, want upstream value 26.3 dB", WSPR2SNRBandwidthCorrectionDB)
+	}
+}
+
 func TestFindCandidatesRanksLocalMaximaBySNR(t *testing.T) {
 	spectrum := flatTestSpectrum(0.01)
 	setTestPeak(&spectrum, 205, 10)

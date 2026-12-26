@@ -24,7 +24,7 @@ func (s PowerSpectrogram) valid() bool {
 
 // ComputePowerSpectrogram calculates the per-frame 512-point power spectra
 // that wsprd uses for timing, frequency and drift acquisition. Frames are
-// windowed with sin(pi*j/512), start 128 samples apart, and are shifted so
+// windowed with sin(0.006147931*j), start 128 samples apart, and are shifted so
 // bin 256 is baseband DC. The final frame is zero-padded when necessary.
 func ComputePowerSpectrogram(baseband []complex64) (PowerSpectrogram, error) {
 	if len(baseband) < wsprdSpectrumFFTSize {
@@ -61,8 +61,8 @@ func ComputePowerSpectrogram(baseband []complex64) (PowerSpectrogram, error) {
 				windowed[sample] = 0
 				continue
 			}
-			// This is the sine window used by wsprd.c (0.006135923 ~= pi/512).
-			window := float32(math.Sin(0.006135923 * float64(sample)))
+			// This is the sine window used by wsprd.c (0.006147931 radians/sample).
+			window := float32(math.Sin(0.006147931 * float64(sample)))
 			windowed[sample] = baseband[index] * complex(window, 0)
 		}
 		plan.transformInto(transformed, work, windowed, 0, 1, false)

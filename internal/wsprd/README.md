@@ -26,13 +26,14 @@ both supported. No CGO, FFTW, Fortran, or platform-specific code is required.
 
 ## Upstream reference and attribution
 
-The algorithm is based on the `readwavfile()` and spectrum-processing portions
-of `wsprd.c` in WSJT-X `lib/wsprd`. The upstream tree revision inspected for
-this port was `b4f9a4` (the tree identifies the WSJT-X 2.7.0 source line).
+The algorithm is based on `wsprd.c` in WSJT-X `lib/wsprd`. The original
+baseband and spectrum port was started against the WSJT-X 2.7.0 source line;
+the refinement sequence and calibration constants in this stage were checked
+against the current official `WSJTX/wsjtx` master source.
 
 - Joe Taylor, K1JT, copyright 2001-2018.
 - Steven Franke, K9AN, copyright 2014-2018.
-- Upstream source: https://sourceforge.net/p/wsjt/wsjtx/ci/master/tree/lib/wsprd/
+- Upstream source: https://github.com/WSJTX/wsjtx/tree/master/lib/wsprd
 
 The upstream file identifies its license as GNU GPL version 3, with the option
 to use a later version. This port is distributed under GPL-3.0-or-later.
@@ -68,11 +69,11 @@ frame rather than only the average spectrum. This is the time/frequency matrix
 (`ps[512][nffts]`) used by the upstream coarse synchronization search. The
 average-spectrum path now sums this same matrix, so candidate acquisition and
 synchronization consume one consistent set of FFT frames. The 512-point sine
-window uses the upstream coefficient `sin(0.006135923*j)`.
+window uses the upstream coefficient `sin(0.006147931*j)`.
 
 `FindCoarseSync` evaluates each candidate over the upstream coarse grid:
 
-- three adjacent centre-frequency bins (`if0-1` through `if0+1`);
+- five adjacent centre-frequency bins (`if0-2` through `if0+2`);
 - 32 half-symbol frame offsets (`k0=-10` through `k0=21`);
 - integer linear drift from `-MaxDriftHz` through `+MaxDriftHz`, defaulting to
   4 Hz;
@@ -86,4 +87,32 @@ no deduplication, fine synchronization, threshold rejection, or demodulation is
 performed yet. Samples falling outside the available spectrogram are skipped
 safely, allowing partial synchronization near recording boundaries.
 
-The candidate SNR correction is 26.5 dB, matching the current wsprd source.
+The WSPR-2 candidate SNR correction is 26.3 dB, matching the current upstream `snr_scaling_factor` for `wspr_type == 2`.
+
+
+## Stage 4: fine synchronization and soft demodulation
+
+`FindFineSync` ports the refinement sequence performed by
+`sync_and_demodulate()` in the current upstream `wsprd.c`: coarse timing within
++/-128 baseband samples at 64-sample intervals; coarse frequency within +/-2 Hz
+at 0.25-Hz intervals; drift trials at +/-0.5 Hz; then, when sync exceeds 0.10,
+fine timing within +/-32 samples at 16-sample intervals and fine frequency
+within +/-2 Hz at 0.05-Hz intervals. The reported timing offset remains relative
+to the nominal two-second WSPR start.
+
+`NoncoherentSequenceDetection` ports the block-based detector used by wsprd.
+For each 162-symbol transmission it computes four complex tone correlations
+per symbol, evaluates all possible data-bit sequences in each block, and
+produces max-log soft metrics. Supported block lengths are 1, 2, 3, 6 and 9
+symbols. A positive signed metric favours encoded bit 1; `FanoLLR` converts the
+sign convention expected by Glenda's Fano decoder. The unsigned `Values`
+field mirrors wsprd's 0..255 symbol representation centred on 128.
+
+The fine search and demodulator are deliberately exposed as separate
+operations. This lets the caller compare block lengths, apply sync/RMS quality
+thresholds, and choose the FEC decoder without mixing those policies into the
+signal-processing routines.
+
+The implementation is based on the `sync_and_demodulate()` and
+`noncoherent_sequence_detection()` routines in the current official source:
+https://github.com/WSJTX/wsjtx/blob/master/lib/wsprd/wsprd.c.

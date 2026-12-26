@@ -15,7 +15,7 @@ const (
 
 	// WSPR2SNRBandwidthCorrectionDB converts the normalized peak power
 	// estimate to wsprd's reported SNR in dB for ordinary WSPR-2 operation.
-	WSPR2SNRBandwidthCorrectionDB = 26.5
+	WSPR2SNRBandwidthCorrectionDB = 26.3
 
 	// WSPR2MinimumPeakPower is wsprd's -8 dB in-band threshold, expressed as
 	// linear power relative to the estimated noise floor.

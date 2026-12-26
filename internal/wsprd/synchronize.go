@@ -11,7 +11,7 @@ import (
 
 const (
 	wsprdSyncSymbols       = 162
-	wsprdSyncFrequencyBins = 1
+	wsprdSyncFrequencyBins = 2
 	wsprdSyncFirstTimeBin  = -10
 	wsprdSyncEndTimeBin    = 22 // exclusive
 	wsprdDefaultMaxDriftHz = 4
@@ -46,7 +46,7 @@ type CoarseSync struct {
 }
 
 // FindCoarseSync searches the wsprd coarse grid for each spectral candidate.
-// The search covers three adjacent frequency bins, 32 half-symbol time
+// The search covers five adjacent frequency bins, 32 half-symbol time
 // offsets, and integer drift values in [-MaxDriftHz,+MaxDriftHz]. Candidates
 // remain in input order; this function does not deduplicate them or apply a
 // sync threshold. Missing frames at recording edges are ignored in the metric
@@ -83,7 +83,7 @@ func FindCoarseSync(spectrogram PowerSpectrogram, candidates []Candidate, option
 			return nil, fmt.Errorf("candidate %d frequency offset %.3f Hz is outside baseband", candidateIndex, candidate.FrequencyOffsetHz)
 		}
 
-		initialBin := int(candidate.FrequencyOffsetHz/wsprdBasebandBinHz) + wsprdSpectrumFFTSize/2
+		initialBin := int(candidate.FrequencyOffsetHz/wsprdBasebandBinHz + wsprdSpectrumFFTSize/2)
 		best := CoarseSync{
 			CandidateIndex: candidateIndex,
 			Candidate:      candidate,
