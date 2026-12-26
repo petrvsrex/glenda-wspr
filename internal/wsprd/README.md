@@ -194,28 +194,30 @@ residual, normalizes it, acquires up to the upstream 200 spectral candidates,
 and evaluates coarse synchronization. Candidates are ranked by coarse sync;
 only the best 24 per pass receive fine synchronization by default. This extra
 fine-sync cap is a Glenda resource bound, not an upstream wsprd limit. The
-first-pass and subsequent-pass sync gates default to 0.10 and 0.12, matching
-the upstream tuning constants. Fine-synchronized hypotheses that converge to
-the same start time and frequency are deduplicated before FEC attempts.
+fine-grid refinement gate defaults to 0.10; the post-refinement candidate
+threshold is 0.12 on passes 1 and 2, and 0.10 on the deep third pass.
 
-For each remaining hypothesis the decoder tries noncoherent block sizes 1, 2,
-3, 6 and 9 in that order. The first valid Fano/payload decode is accepted. Its
-coherent signal component is then subtracted from the private working
-baseband. The next pass recomputes the spectrum from that residual, allowing
-signals masked by stronger transmissions to be acquired. The default is three
-passes and 50 output messages, corresponding to wsprd's default pass and
-result-array limits. If the first pass finds no message, later subtraction
-passes are skipped. A single-pass configuration disables subtraction.
+The first two passes use one-symbol noncoherent detection. The third pass
+disables coarse drift search and tries block sizes 1, 2 and 3, followed by a
+one-symbol retry with bit-by-bit normalization. Each block configuration uses
+wsprd's timing-jitter sequence: 0, -8, +8, -16, +16, through -64 and +64
+baseband samples. The first valid Fano/payload decode is accepted. Its
+coherent signal component is subtracted from the private working baseband
+before the next pass recalculates the spectrum. If the first pass finds no
+valid decode, wsprd skips its second pass but still runs the deep third pass.
+
+The default is three passes and 50 output messages. A single-pass
+configuration disables subtraction. `-wsprd-quick` at the CLI retains only
+the zero-jitter trial; it is intended for diagnostics and is not the
+representative benchmark mode.
 
 `DecoderResult` includes accepted messages, per-pass counters, and candidate
-attempt diagnostics. A `glenda-unmatched` distinction is not implied by this
-stage; independent WSJT-X reference comparison remains the benchmark's job.
-The 24-candidate fine-sync bound, deduplication tolerances and decoder stages
-are configurable through `DecoderOptions`. Use `DefaultDecoderOptions` before
-overriding individual values.
+attempt diagnostics, including each block/jitter trial. Independent WSJT-X
+reference comparison remains the benchmark's job. The 24-candidate fine-sync
+bound remains an explicit Glenda resource limit; it is not present in upstream
+wsprd. Use `DefaultDecoderOptions` before overriding individual values.
 
-The orchestration follows the three-pass and sync-threshold structure in the
-current upstream `wsprd.c` main loop. The per-candidate block-size fallback
-and bounded fine-sync shortlist are explicit Glenda policy choices and should
-be compared against the 66-file reference set before claiming parity with
-WSJT-X.
+This orchestration now follows the upstream three-pass, jitter and block-plan
+structure. Candidate acquisition caps and some duplicate/reporting behavior
+remain Glenda-specific, so a successful benchmark improves confidence but does
+not by itself prove full behavioral parity with WSJT-X.
