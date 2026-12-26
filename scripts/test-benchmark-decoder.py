@@ -132,6 +132,7 @@ class BenchmarkParserTests(unittest.TestCase):
             "passes": [{
                 "pass": 0,
                 "coarse_max_drift_hz": 4,
+                "fine_drift_range_hz": 0.5,
                 "min_sync_threshold": 0.12,
                 "candidates_acquired": 3,
                 "fine_grid_searches": 2,
@@ -173,6 +174,8 @@ class BenchmarkParserTests(unittest.TestCase):
         self.assertEqual(run["totals"]["bit_metric_trial_count"], 1)
         self.assertEqual(run["totals"]["pass_totals"][0]["pass"], 1)
         self.assertEqual(run["totals"]["pass_totals"][0]["coarse_max_drift_hz"], 4)
+        self.assertEqual(run["totals"]["pass_totals"][0]["fine_drift_range_hz"], 0.5)
+        self.assertEqual(run["totals"]["pass_totals"][0]["min_sync_threshold"], 0.12)
         self.assertEqual(run["totals"]["pass_totals"][0]["block_decode_trials"], 5)
         self.assertEqual(run["totals"]["pass_totals"][0]["fano_decoded"], 2)
         self.assertEqual(run["totals"]["pass_totals"][0]["fec_decoded"], 1)
