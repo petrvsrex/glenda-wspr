@@ -138,6 +138,51 @@ func TestDecoderOptionsDefaultAndValidation(t *testing.T) {
 	if _, err := normalizeDecoderOptions(bad); err == nil {
 		t.Fatal("expected duplicate block-size error")
 	}
+	bad = DefaultDecoderOptions()
+	bad.JitterOffsets = []int{0, -8, -8}
+	if _, err := normalizeDecoderOptions(bad); err == nil {
+		t.Fatal("expected duplicate jitter-offset error")
+	}
+	bad = DefaultDecoderOptions()
+	bad.JitterOffsets = []int{8, 0}
+	if _, err := normalizeDecoderOptions(bad); err == nil {
+		t.Fatal("expected jitter offsets to start at zero")
+	}
+}
+
+func TestWSPRPassDecodePlanAndJitterOrder(t *testing.T) {
+	options := DefaultDecoderOptions()
+	for _, pass := range []int{0, 1} {
+		plan := decodeBlockPlan(pass, options)
+		if len(plan) != 1 || plan[0] != (blockDecodePlan{BlockSize: 1}) {
+			t.Errorf("pass %d plan = %+v, want one-symbol noncoherent detection", pass, plan)
+		}
+	}
+	deep := decodeBlockPlan(2, options)
+	want := []blockDecodePlan{
+		{BlockSize: 1},
+		{BlockSize: 2},
+		{BlockSize: 3},
+		{BlockSize: 1, BitMetric: true},
+	}
+	if len(deep) != len(want) {
+		t.Fatalf("deep-pass plan = %+v, want %+v", deep, want)
+	}
+	for i := range want {
+		if deep[i] != want[i] {
+			t.Errorf("deep-pass plan[%d] = %+v, want %+v", i, deep[i], want[i])
+		}
+	}
+	wantJitter := []int{0, -8, 8, -16, 16, -24, 24, -32, 32, -40, 40, -48, 48, -56, 56, -64, 64}
+	gotJitter := defaultJitterOffsets()
+	if len(gotJitter) != len(wantJitter) {
+		t.Fatalf("jitter offsets = %v, want %v", gotJitter, wantJitter)
+	}
+	for i := range wantJitter {
+		if gotJitter[i] != wantJitter[i] {
+			t.Errorf("jitter offsets[%d] = %d, want %d", i, gotJitter[i], wantJitter[i])
+		}
+	}
 }
 
 func TestDecodeWSPR2DoesNotModifyInput(t *testing.T) {
@@ -166,15 +211,15 @@ func TestDecodeWSPR2DoesNotModifyInput(t *testing.T) {
 func TestDuplicateFineSyncUsesBothFrequencyAndTime(t *testing.T) {
 	options := DefaultDecoderOptions()
 	prior := FineSync{StartSample: 1000, FrequencyOffsetHz: 10}
-	close := FineSync{StartSample: 1040, FrequencyOffsetHz: 10.5}
+	close := FineSync{StartSample: 1015, FrequencyOffsetHz: 10.04}
 	if _, ok := findDuplicateFineSync([]FineSync{prior}, close, options); !ok {
 		t.Fatal("near-identical synchronization hypotheses should be duplicates")
 	}
-	separateTime := FineSync{StartSample: 1200, FrequencyOffsetHz: 10.5}
+	separateTime := FineSync{StartSample: 1016, FrequencyOffsetHz: 10.04}
 	if _, ok := findDuplicateFineSync([]FineSync{prior}, separateTime, options); ok {
 		t.Fatal("different transmission times must not be deduplicated")
 	}
-	separateFrequency := FineSync{StartSample: 1040, FrequencyOffsetHz: 11}
+	separateFrequency := FineSync{StartSample: 1015, FrequencyOffsetHz: 10.05}
 	if _, ok := findDuplicateFineSync([]FineSync{prior}, separateFrequency, options); ok {
 		t.Fatal("frequency separation outside tolerance must not be deduplicated")
 	}
