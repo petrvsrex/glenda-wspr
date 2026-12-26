@@ -62,7 +62,7 @@ func NormalizeSpectrum(bins [wsprdSpectrumFFTSize]float64) (Spectrum, error) {
 
 	noise := make([]float32, wsprdSpectrumBins)
 	copy(noise, smoothed[:])
-	sort.Float32s(noise)
+	sort.Slice(noise, func(i, j int) bool { return noise[i] < noise[j] })
 	noiseLevel := noise[122] // 123/411: the 30th percentile.
 	result.NoiseLevel = float64(noiseLevel)
 	if noiseLevel <= 0 || math.IsNaN(float64(noiseLevel)) || math.IsInf(float64(noiseLevel), 0) {
