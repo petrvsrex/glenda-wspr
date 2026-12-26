@@ -78,6 +78,9 @@ func TestBuildWSPRDecoderReportFromEncodedWAV(t *testing.T) {
 	}
 	found := false
 	for _, candidate := range report.Candidates {
+		if candidate.AttemptStatus == "" {
+			t.Errorf("candidate report is missing its attempt status: %+v", candidate)
+		}
 		if candidate.FECStatus == "unconfirmed" && candidate.Message != nil &&
 			candidate.Message.Callsign == "PD2K" && candidate.Message.Locator == "JO21" && candidate.Message.PowerDBm == 10 {
 			if candidate.FanoCycles == 0 || candidate.SoftSymbolRMS <= 0 {
