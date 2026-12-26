@@ -61,6 +61,7 @@ type wsprdCandidateReport struct {
 	CoarseDriftHz          float64                       `json:"coarse_drift_hz"`
 	CoarseValidSymbols     int                           `json:"coarse_valid_symbols"`
 	BlockSize             int                           `json:"block_size,omitempty"`
+	SelectedJitterSamples int                           `json:"selected_jitter_samples,omitempty"`
 	SoftSymbolRMS         float64                       `json:"soft_symbol_rms,omitempty"`
 	BlockTrials           []wsprd.BlockDecodeTrial      `json:"block_trials,omitempty"`
 	FineSyncAttempted     bool                          `json:"fine_sync_attempted"`
@@ -228,6 +229,7 @@ func buildWSPRDecoderReport(filename string, options wsprd.DecoderOptions) (wspr
 			CoarseDriftHz:          attempt.CoarseDriftHz,
 			CoarseValidSymbols:     attempt.CoarseValidSymbols,
 			BlockSize:             attempt.BlockSize,
+			SelectedJitterSamples: attempt.SelectedJitterSamples,
 			SoftSymbolRMS:         attempt.SoftSymbolRMS,
 			BlockTrials:           attempt.BlockTrials,
 			FineSyncAttempted:     attempt.FineSyncAttempted,
@@ -305,6 +307,7 @@ func writeWSPRDecoderReport(report wsprdDecoderReport, jsonOutput bool) error {
 		fmt.Printf("  Candidate SNR estimate:  %.1f dB\n", item.SearchRank)
 		fmt.Printf("  Fine sync metric:        %.3f\n", item.FineSyncScore)
 		fmt.Printf("  Block demodulation:      %d symbols\n", item.BlockSize)
+		fmt.Printf("  Selected timing jitter:  %+d baseband samples\n", item.SelectedJitterSamples)
 		if item.FanoPathMetric != nil {
 			fmt.Printf("  Fano path metric:        %d\n", *item.FanoPathMetric)
 		}
