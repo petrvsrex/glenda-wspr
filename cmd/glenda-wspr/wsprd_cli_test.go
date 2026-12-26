@@ -83,6 +83,15 @@ func TestBuildWSPRDecoderReportFromEncodedWAV(t *testing.T) {
 			if candidate.FanoCycles == 0 || candidate.SoftSymbolRMS <= 0 {
 				t.Errorf("decoded candidate is missing Fano/RMS diagnostics: %+v", candidate)
 			}
+			if candidate.AttemptStatus != "decoded" || !candidate.FineSyncAttempted {
+				t.Errorf("decoded candidate is missing synchronization/attempt status: %+v", candidate)
+			}
+			if len(candidate.BlockTrials) == 0 || candidate.BlockTrials[len(candidate.BlockTrials)-1].Status != "decoded" {
+				t.Errorf("decoded candidate is missing successful block-trial diagnostics: %+v", candidate.BlockTrials)
+			}
+			if candidate.FanoMaxProgress != 81 {
+				t.Errorf("Fano max progress = %d, want 81", candidate.FanoMaxProgress)
+			}
 			found = true
 			break
 		}
