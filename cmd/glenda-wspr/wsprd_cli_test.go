@@ -73,6 +73,19 @@ func TestBuildWSPRDecoderReportFromEncodedWAV(t *testing.T) {
 	if report.Decoder != "wsprd" || report.AudioSampleRate != sampleRate {
 		t.Fatalf("unexpected report metadata: %+v", report)
 	}
+	if len(report.BlockSizes) != 3 || report.BlockSizes[0] != 1 ||
+		report.BlockSizes[1] != 2 || report.BlockSizes[2] != 3 {
+		t.Errorf("unexpected wsprd deep-pass block plan: %v", report.BlockSizes)
+	}
+	wantJitter := []int{0, -8, 8, -16, 16, -24, 24, -32, 32, -40, 40, -48, 48, -56, 56, -64, 64}
+	if len(report.JitterOffsets) != len(wantJitter) {
+		t.Fatalf("jitter configuration = %v, want %v", report.JitterOffsets, wantJitter)
+	}
+	for i := range wantJitter {
+		if report.JitterOffsets[i] != wantJitter[i] {
+			t.Errorf("jitter configuration[%d] = %d, want %d", i, report.JitterOffsets[i], wantJitter[i])
+		}
+	}
 	if report.CandidateCount == 0 || report.RefinedCandidates == 0 {
 		t.Fatalf("native decoder did not acquire or refine candidates: %+v", report)
 	}
