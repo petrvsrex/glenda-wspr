@@ -281,13 +281,16 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 		// applies minsync1 (0.10) after its initial time/frequency/drift
 		// refinement; do not discard weaker coarse hypotheses prematurely.
 		ordered := append([]CoarseSync(nil), coarse...)
-		sort.SliceStable(ordered, func(i, j int) bool {
-			if ordered[i].Sync == ordered[j].Sync {
-				return ordered[i].Candidate.SignalToNoiseDB > ordered[j].Candidate.SignalToNoiseDB
-			}
-			return ordered[i].Sync > ordered[j].Sync
-		})
+		// Preserve upstream candidate order when the complete acquired set fits
+		// the shortlist. Only rank by coarse sync when Glenda's explicit
+		// fine-sync resource cap would otherwise discard candidates.
 		if len(ordered) > options.MaxFineCandidates {
+			sort.SliceStable(ordered, func(i, j int) bool {
+				if ordered[i].Sync == ordered[j].Sync {
+					return ordered[i].Candidate.SignalToNoiseDB > ordered[j].Candidate.SignalToNoiseDB
+				}
+				return ordered[i].Sync > ordered[j].Sync
+			})
 			for _, skipped := range ordered[options.MaxFineCandidates:] {
 				result.Attempts = append(result.Attempts, CandidateAttempt{
 					Pass:           pass,
@@ -382,6 +385,13 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				continue
 			}
 
+			// wsprd's nwat list contains only candidates above minsync2;
+			// weaker refined candidates do not participate in deduplication.
+			if fine.Sync <= minSync {
+				attempt.Status = "below-fine-sync-threshold"
+				result.Attempts = append(result.Attempts, attempt)
+				continue
+			}
 			refined = append(refined, refinedCandidate{
 				coarse:  coarseSync,
 				fine:    fine,
