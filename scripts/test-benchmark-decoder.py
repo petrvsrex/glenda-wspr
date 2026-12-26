@@ -209,7 +209,7 @@ class BenchmarkParserTests(unittest.TestCase):
             root = Path(directory)
             fake_binary = root / "fake-glenda"
             fake_binary.write_text(
-                "#!/usr/bin/env python3\\nimport json\\nprint(json.dumps(" + repr(fake_report) + "))\\n"
+                "#!/usr/bin/env python3\nimport json\nprint(json.dumps(" + repr(fake_report) + "))\n"
             )
             fake_binary.chmod(0o755)
             wav_path = root / "sample.wav"
