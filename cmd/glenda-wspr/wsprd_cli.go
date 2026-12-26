@@ -26,6 +26,10 @@ type wsprdDecoderReport struct {
 	MaxCandidates     int                     `json:"max_candidates"`
 	MaxFineCandidates int                     `json:"max_fine_candidates"`
 	MaxPasses         int                     `json:"max_passes"`
+	BlockSizes        []int                   `json:"block_sizes"`
+	JitterOffsets     []int                   `json:"jitter_offsets"`
+	SymbolFactor      float64                 `json:"symbol_factor"`
+	BitMetric         bool                    `json:"bit_metric"`
 	Wideband          bool                    `json:"wideband"`
 	MoreCandidates    bool                    `json:"more_candidates"`
 	CandidateCount    int                     `json:"candidate_count"`
@@ -135,6 +139,10 @@ func buildWSPRDecoderReport(filename string, options wsprd.DecoderOptions) (wspr
 		MaxCandidates:     normalized.Candidates.MaxCandidates,
 		MaxFineCandidates: normalized.MaxFineCandidates,
 		MaxPasses:         normalized.MaxPasses,
+		BlockSizes:        append([]int(nil), normalized.BlockSizes...),
+		JitterOffsets:     append([]int(nil), normalized.JitterOffsets...),
+		SymbolFactor:      normalized.SymbolFactor,
+		BitMetric:         normalized.BitMetric,
 		Wideband:          normalized.Candidates.MinOffsetHz <= -150 && normalized.Candidates.MaxOffsetHz >= 150,
 		MoreCandidates:    normalized.Candidates.MoreCandidates,
 		ElapsedSeconds:    elapsed,
