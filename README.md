@@ -117,30 +117,40 @@ report:
 
 The native decoder's acquisition pool defaults to 200 spectral candidates,
 with the 24 strongest coarse-sync hypotheses receiving fine synchronization
-per pass. It defaults to three passes. These resource limits can be adjusted:
+per pass. The 24-candidate shortlist is a Glenda resource bound; upstream
+`wsprd` does not impose it. The default receive loop follows three passes:
+single-symbol detection in the first two passes, then the deep block-search
+pass (blocks 1, 2 and 3 plus one-symbol bit-metric mode). Each block trial
+uses the upstream timing-jitter sequence unless quick mode is selected:
 
 ```sh
 ./glenda-wspr decode -input recording.wav -decoder wsprd \
   -wsprd-candidates 200 -wsprd-max-fine-candidates 24 -wsprd-passes 3
 ```
 
-Use `-wsprd-wideband` for the wider +/-150 Hz acquisition range and
+Use `-wsprd-wideband` for the wider +/-150 Hz acquisition range,
 `-wsprd-more-candidates` for the additional every-third-bin candidate search
-used by the upstream `wsprd -d` option. Decoded messages are marked
-UNCONFIRMED until matched against an independent reference log or another
-receiver. The JSON report includes each attempted candidate, per-pass counts,
-frequency and timing estimates, Fano diagnostics, and elapsed time.
+used by the upstream `wsprd -d` option, and `-wsprd-quick` to disable timing
+jitter for a faster, less-sensitive diagnostic run. Do not use quick mode for
+the representative benchmark. Decoded messages are marked UNCONFIRMED until
+matched against an independent reference log or another receiver. The JSON
+report includes every acquired candidate and block/jitter trial, pass-specific
+drift and sync settings, Fano diagnostics, and elapsed time.
 
-For benchmark comparisons, use the existing 66-file WAV corpus and its
-precomputed WSJT-X reference logs. The benchmark can run the legacy decoder,
-the native `wsprd` port, or both. For the native decoder, the candidate limits
-refer to the number of fine-sync candidates per pass; for legacy they refer to
-the legacy acquisition/refinement limit:
+For a new representative measurement, use the full 66-file WAV corpus and its
+precomputed WSJT-X reference logs with the native decoder. Candidate limits
+refer to the fine-sync shortlist per pass, not the 200-entry spectral
+acquisition pool:
 
 ```sh
-WSPR_BENCH_DECODER=both WSPR_BENCH_OUTPUT=benchmark-comparison.json \
-  ./scripts/benchmark-decoder.sh
+WSPR_BENCH_DECODER=wsprd WSPR_BENCH_CANDIDATE_LIMITS=24 \
+  WSPR_BENCH_OUTPUT=benchmark-wsprd.json ./scripts/benchmark-decoder.sh
 ```
+
+For a sensitivity/cost curve, omit `WSPR_BENCH_CANDIDATE_LIMITS` to run the
+default comparison at 8, 16 and 24 fine-sync candidates. `both` can still be
+used to compare the native decoder with the legacy experiment, but it does not
+replace the WSJT-X reference-log comparison.
 
 `benchmark.json`, `testwavs/`, and generated binaries should remain outside Git.
 
@@ -241,14 +251,16 @@ WAV file and your station configuration before using it on air.
 
 ## Decoder validation and benchmark
 
-The native `wsprd` port is still under validation. The synthetic Go tests cover
-all implemented stages, but the main quality gate is the 66-recording corpus
-compared with the precomputed WSJT-X logs. Run the benchmark with
-`WSPR_BENCH_DECODER=legacy`, `wsprd`, or `both`; candidate limits default to
-8, 16 and 24. For `wsprd`, these values control the fine-synchronization
-shortlist, not the 200-entry spectral acquisition capacity. The JSON summary
-records acquired candidates, fine-sync attempts, decoded payloads, reference
-matches, misses, unmatched payloads, and elapsed time.
+The native `wsprd` port is still under validation. The synthetic Go tests
+cover its implemented stages, but the main quality gate is the 66-recording
+corpus compared with precomputed WSJT-X logs. For a representative full-run
+measurement use `WSPR_BENCH_DECODER=wsprd` and
+`WSPR_BENCH_CANDIDATE_LIMITS=24`; omit the latter to compare limits 8, 16 and
+24. These values control the fine-synchronization shortlist, not the 200-entry
+spectral acquisition capacity. The benchmark JSON records candidate
+classifications, every block/jitter trial, pass statistics, reference matches,
+misses, unmatched payloads and elapsed time. Unmatched valid payloads are not
+automatically treated as false positives.
 
 The legacy decoder remains the default CLI implementation until these
 real-recording measurements justify changing the default. Use `-decoder
