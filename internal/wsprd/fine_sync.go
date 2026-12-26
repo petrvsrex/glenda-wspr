@@ -100,8 +100,10 @@ func FindFineSync(baseband []complex64, coarse CoarseSync, options FineSyncOptio
 		Coarse:            coarse,
 		StartSample:       coarse.StartOffsetSamples,
 		TimeOffsetSeconds: float64(coarse.StartOffsetSamples)/WSPR2BasebandSampleRate - 2.0,
-		FrequencyOffsetHz: coarse.FrequencyOffsetHz,
-		DriftHz:           float64(coarse.DriftHz),
+		// wsprd stores both estimates in float variables. Round at the same
+		// boundary rather than carrying extra precision from the Go search.
+		FrequencyOffsetHz: float64(float32(coarse.FrequencyOffsetHz)),
+		DriftHz:           float64(float32(coarse.DriftHz)),
 		Sync:              -math.MaxFloat64,
 	}
 
@@ -135,12 +137,12 @@ func FindFineSync(baseband []complex64, coarse CoarseSync, options FineSyncOptio
 	// Upstream tests drift+0.5 first, then drift-0.5, retaining the positive
 	// trial when both improve equally. Preserve that selection order.
 	if options.DriftSearchRangeHz > 0 {
-		positiveDrift := result.DriftHz + options.DriftSearchRangeHz
+		positiveDrift := float64(float32(float32(result.DriftHz) + float32(options.DriftSearchRangeHz)))
 		positiveScore, scoreErr := scoreAt(baseband, result.StartSample, result.FrequencyOffsetHz, positiveDrift)
 		if scoreErr != nil {
 			return FineSync{}, scoreErr
 		}
-		negativeDrift := result.DriftHz - options.DriftSearchRangeHz
+		negativeDrift := float64(float32(float32(result.DriftHz) - float32(options.DriftSearchRangeHz)))
 		negativeScore, scoreErr := scoreAt(baseband, result.StartSample, result.FrequencyOffsetHz, negativeDrift)
 		if scoreErr != nil {
 			return FineSync{}, scoreErr
@@ -209,24 +211,26 @@ func searchTimeLags(baseband []complex64, center, radius, step int, frequency, d
 
 func searchFrequencies(baseband []complex64, lag int, center, radius, step, drift float64) (float64, float64, error) {
 	steps := int(math.Round(radius / step))
-	bestFrequency := center
-	bestScore := -math.MaxFloat64
+	// f1, fstep and f1+ifreq*fstep are float in wsprd.
+	center32, step32 := float32(center), float32(step)
+	bestFrequency := center32
+	bestScore := float32(-math.MaxFloat32)
 	oscillators := make([]toneOscillator, wsprdSymbolCount*4)
 	for offset := -steps; offset <= steps; offset++ {
-		frequency := center + float64(offset)*step
-		fillToneOscillators(oscillators, frequency, drift)
+		frequency := center32 + float32(offset)*step32
+		fillToneOscillators(oscillators, float64(frequency), drift)
 		score, err := syncScoreAtLag(baseband, lag, oscillators)
 		if err != nil {
 			return 0, 0, err
 		}
-		if score > bestScore {
-			bestFrequency, bestScore = frequency, score
+		if float32(score) > bestScore {
+			bestFrequency, bestScore = frequency, float32(score)
 		}
 	}
-	if bestScore == -math.MaxFloat64 {
+	if bestScore == -math.MaxFloat32 {
 		return 0, 0, errors.New("no usable signal energy during fine frequency search")
 	}
-	return bestFrequency, bestScore, nil
+	return float64(bestFrequency), float64(bestScore), nil
 }
 
 func scoreAt(baseband []complex64, lag int, frequency, drift float64) (float64, error) {
@@ -236,8 +240,8 @@ func scoreAt(baseband []complex64, lag int, frequency, drift float64) (float64, 
 }
 
 // toneOscillator stores the locally generated complex sinusoid for one
-// symbol/tone. Float32 tables mirror wsprd's single-precision trigonometric
-// recurrence while accumulators remain float64 for numerical stability.
+// symbol/tone. Oscillator tables and correlator accumulation use float32,
+// matching wsprd's single-precision sync and demodulation arithmetic.
 type toneOscillator struct {
 	cos    [wsprdSymbolSamples]float32
 	sin    [wsprdSymbolSamples]float32
@@ -246,15 +250,30 @@ type toneOscillator struct {
 }
 
 func fillToneOscillators(table []toneOscillator, frequency, drift float64) {
-	const twoPi = 2 * math.Pi
+	// wsprd keeps f0, drift, df, phase increments and the oscillator
+	// recurrence in float. The drift expression contains double constants in
+	// C, then rounds back to float when assigned to fp.
+	f0 := float32(frequency)
+	drift0 := float32(drift)
+	pi := float32(math.Pi)
+	dt := float32(1.0 / float64(WSPR2BasebandSampleRate))
+	df := float32(float64(WSPR2BasebandSampleRate) / float64(wsprdSymbolSamples))
+	df15 := float32(float64(df) * 1.5)
+	df05 := float32(float64(df) * 0.5)
+	twopidt := float32(2) * pi * dt
+
 	for symbol := 0; symbol < wsprdSymbolCount; symbol++ {
-		carrier := frequency + (drift/2.0)*(float64(symbol)-81.0)/81.0
-		for tone := 0; tone < 4; tone++ {
+		fp := float32(float64(f0) + (float64(drift0)/2.0)*(float64(symbol)-81.0)/81.0)
+		deltas := [4]float32{
+			twopidt * (fp - df15),
+			twopidt * (fp - df05),
+			twopidt * (fp + df05),
+			twopidt * (fp + df15),
+		}
+		for tone, delta := range deltas {
 			entry := &table[symbol*4+tone]
-			toneFrequency := carrier + (float64(tone)-1.5)*wsprdToneSpacingHz
-			delta := twoPi * toneFrequency / WSPR2BasebandSampleRate
-			cdelta := float32(math.Cos(delta))
-			sdelta := float32(math.Sin(delta))
+			cdelta := float32(math.Cos(float64(delta)))
+			sdelta := float32(math.Sin(float64(delta)))
 			c, s := float32(1), float32(0)
 			for sample := 0; sample < wsprdSymbolSamples; sample++ {
 				entry.cos[sample] = c
@@ -263,6 +282,7 @@ func fillToneOscillators(table []toneOscillator, frequency, drift float64) {
 				nextS := c*sdelta + s*cdelta
 				c, s = nextC, nextS
 			}
+			// C computes c[256]/s[256] after filling samples 0..255.
 			entry.endCos = c
 			entry.endSin = s
 		}
@@ -274,23 +294,24 @@ func syncScoreAtLag(baseband []complex64, lag int, oscillators []toneOscillator)
 		return 0, errors.New("invalid tone oscillator table")
 	}
 	syncBits := wspr.SyncSequence()
-	var signedEnergy, totalAmplitude float64
+	var signedEnergy, totalAmplitude float32
 	for symbol := 0; symbol < wsprdSymbolCount; symbol++ {
-		var powers [4]float64
+		var powers [4]float32
 		for tone := 0; tone < 4; tone++ {
 			osc := &oscillators[symbol*4+tone]
-			var re, im float64
+			var re, im float32
 			for sample := 0; sample < wsprdSymbolSamples; sample++ {
 				index := lag + symbol*wsprdSymbolSamples + sample
 				if index <= 0 || index >= len(baseband) {
 					continue
 				}
 				x := baseband[index]
-				c, s := float64(osc.cos[sample]), float64(osc.sin[sample])
-				re += float64(real(x))*c + float64(imag(x))*s
-				im += float64(imag(x))*c - float64(real(x))*s
+				c, s := osc.cos[sample], osc.sin[sample]
+				re += real(x)*c + imag(x)*s
+				im += imag(x)*c - real(x)*s
 			}
-			powers[tone] = math.Hypot(re, im)
+			power := re*re + im*im
+			powers[tone] = float32(math.Sqrt(float64(power)))
 		}
 		contrast := (powers[1] + powers[3]) - (powers[0] + powers[2])
 		if syncBits[symbol] == 1 {
@@ -300,12 +321,12 @@ func syncScoreAtLag(baseband []complex64, lag int, oscillators []toneOscillator)
 		}
 		totalAmplitude += powers[0] + powers[1] + powers[2] + powers[3]
 	}
-	if totalAmplitude <= 0 || !finite(totalAmplitude) {
+	if totalAmplitude <= 0 || !finite(float64(totalAmplitude)) {
 		// A lag may fall completely outside a partial recording. Treat that
 		// hypothesis as unusable and allow the remaining lag grid to continue.
 		return -math.MaxFloat64, nil
 	}
-	return signedEnergy / totalAmplitude, nil
+	return float64(signedEnergy / totalAmplitude), nil
 }
 
 func validateFineSyncOptions(options FineSyncOptions) error {
@@ -384,8 +405,8 @@ type DemodulatedSymbols struct {
 }
 
 type toneResponse struct {
-	real float64
-	imag float64
+	real float32
+	imag float32
 }
 
 // NoncoherentSequenceDetection ports wsprd's block sequence detector. It
@@ -394,7 +415,7 @@ type toneResponse struct {
 // one max-log soft metric per encoded data bit.
 func NoncoherentSequenceDetection(baseband []complex64, sync FineSync, options NoncoherentOptions) (DemodulatedSymbols, error) {
 	if len(baseband) == 0 {
-		return DemodulatedSymbols{}, errors.New("demodulation requires baseband samples")
+		return DemodulatedSymbols{}, errors.New("demodulation requires 375-Hz baseband samples")
 	}
 	if !validBlockSize(options.BlockSize) {
 		return DemodulatedSymbols{}, errors.New("block size must be one of 1, 2, 3, 6, or 9")
@@ -425,9 +446,9 @@ func NoncoherentSequenceDetection(baseband []complex64, sync FineSync, options N
 					continue
 				}
 				x := baseband[index]
-				c, s := float64(osc.cos[sample]), float64(osc.sin[sample])
-				response.real += float64(real(x))*c + float64(imag(x))*s
-				response.imag += float64(imag(x))*c - float64(real(x))*s
+				c, s := osc.cos[sample], osc.sin[sample]
+				response.real += real(x)*c + imag(x)*s
+				response.imag += imag(x)*c - real(x)*s
 			}
 			responses[symbol][tone] = response
 		}
@@ -436,13 +457,13 @@ func NoncoherentSequenceDetection(baseband []complex64, sync FineSync, options N
 	syncBits := wspr.SyncSequence()
 	blockSize := options.BlockSize
 	sequenceCount := 1 << blockSize
-	sequencePowers := make([]float64, sequenceCount)
-	var soft [wsprdSymbolCount]float64
+	sequencePowers := make([]float32, sequenceCount)
+	var soft [wsprdSymbolCount]float32
 
 	for blockStart := 0; blockStart < wsprdSymbolCount; blockStart += blockSize {
 		for sequence := 0; sequence < sequenceCount; sequence++ {
-			var xi, xq float64
-			cm, sm := 1.0, 0.0
+			var xi, xq float32
+			cm, sm := float32(1), float32(0)
 			for offset := 0; offset < blockSize; offset++ {
 				bit := (sequence >> (blockSize - 1 - offset)) & 1
 				symbol := blockStart + offset
@@ -451,15 +472,16 @@ func NoncoherentSequenceDetection(baseband []complex64, sync FineSync, options N
 				xi += response.real*cm + response.imag*sm
 				xq += response.imag*cm - response.real*sm
 				osc := &oscillators[symbol*4+tone]
-				cm, sm = float64(osc.endCos)*cm-float64(osc.endSin)*sm,
-					float64(osc.endSin)*cm+float64(osc.endCos)*sm
+				cm, sm = osc.endCos*cm-osc.endSin*sm,
+					osc.endSin*cm+osc.endCos*sm
 			}
-			sequencePowers[sequence] = math.Hypot(xi, xq)
+			power := xi*xi + xq*xq
+			sequencePowers[sequence] = float32(math.Sqrt(float64(power)))
 		}
 
 		for offset := 0; offset < blockSize; offset++ {
 			mask := 1 << (blockSize - 1 - offset)
-			maxOne, maxZero := 0.0, 0.0
+			var maxOne, maxZero float32
 			for sequence, power := range sequencePowers {
 				if sequence&mask != 0 {
 					if power > maxOne {
@@ -471,7 +493,10 @@ func NoncoherentSequenceDetection(baseband []complex64, sync FineSync, options N
 			}
 			metric := maxOne - maxZero
 			if options.BitMetric {
-				denominator := math.Max(maxOne, maxZero)
+				denominator := maxOne
+				if maxZero > denominator {
+					denominator = maxZero
+				}
 				if denominator > 0 {
 					metric /= denominator
 				}
@@ -480,35 +505,41 @@ func NoncoherentSequenceDetection(baseband []complex64, sync FineSync, options N
 		}
 	}
 
-	var mean, meanSquare float64
+	// wsprd accumulates fsum and f2sum in float variables. Its 162.0
+	// divisor is a double literal, so each expression is evaluated in double
+	// and rounded back into the float accumulator on assignment.
+	var mean, meanSquare float32
 	for _, metric := range soft {
-		mean += metric / wsprdSymbolCount
-		meanSquare += metric * metric / wsprdSymbolCount
+		mean = float32(float64(mean) + float64(metric)/162.0)
+		meanSquare = float32(float64(meanSquare) + float64(metric)*float64(metric)/162.0)
 	}
 	variance := meanSquare - mean*mean
-	if variance <= 1e-20 || !finite(variance) {
+	if variance <= 1e-20 || !finite(float64(variance)) {
 		return DemodulatedSymbols{}, errors.New("soft-symbol variance is zero or invalid")
 	}
-	scale := math.Sqrt(variance)
+	scale := float32(math.Sqrt(float64(variance)))
 	result := DemodulatedSymbols{BlockSize: blockSize, Sync: sync.Sync}
-	var sumSquares float64
+	var sumSquares float32
+	symbolFactor := float32(options.SymbolFactor)
 	for i, metric := range soft {
 		normalized := metric / scale
-		result.Metrics[i] = normalized
-		value := options.SymbolFactor * normalized
+		result.Metrics[i] = float64(normalized)
+		value := symbolFactor * normalized
 		if value > 127 {
 			value = 127
 		} else if value < -128 {
 			value = -128
 		}
-		// C adds 128 before assigning to unsigned char, so truncation applies
-		// to the shifted value (not to the signed value before the shift).
-		encoded := int(value + 128.0)
+		// Match symbols[i] = fsymb[i] + 128 followed by conversion to
+		// unsigned char: the addition occurs in float before truncation.
+		encoded := int(value + 128)
 		result.Values[i] = uint8(encoded)
-		quantizedSoft := encoded - 128
-		sumSquares += float64(quantizedSoft * quantizedSoft)
+		quantizedSoft := int(result.Values[i]) - 128
+		sumSquares += float32(quantizedSoft * quantizedSoft)
 	}
-	result.RMS = math.Sqrt(sumSquares / wsprdSymbolCount)
+	// The main wsprd loop computes RMS from the quantized byte symbols.
+	rms := float32(math.Sqrt(float64(sumSquares) / 162.0))
+	result.RMS = float64(rms)
 	return result, nil
 }
 
