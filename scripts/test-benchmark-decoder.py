@@ -118,7 +118,21 @@ class BenchmarkParserTests(unittest.TestCase):
             "reference_missed": 3,
             "glenda_unmatched": 0,
             "elapsed_seconds": 1.25,
-            "candidate_measurements": [{"quality_score": 0.75}, {"quality_score": 0.25}],
+            "candidate_measurements": [
+                {
+                    "quality_score": 0.75,
+                    "block_trials": [
+                        {"jitter_samples": 0, "block_size": 1, "bit_metric": False},
+                        {"jitter_samples": -8, "block_size": 1, "bit_metric": False},
+                    ],
+                },
+                {
+                    "quality_score": 0.25,
+                    "block_trials": [
+                        {"jitter_samples": 0, "block_size": 1, "bit_metric": True},
+                    ],
+                },
+            ],
         }
         run = MODULE.summarize_run(8, [result], [])
         self.assertEqual(run["totals"]["candidate_count"], 3)
@@ -127,6 +141,10 @@ class BenchmarkParserTests(unittest.TestCase):
         self.assertEqual(run["totals"]["classification_counts"]["reference_matched"], 0)
         self.assertEqual(run["totals"]["classification_counts"]["extra_independently_confirmed"], 0)
         self.assertEqual(run["totals"]["classification_counts"]["verified_false"], 0)
+        self.assertEqual(run["totals"]["block_trial_count"], 3)
+        self.assertEqual(run["totals"]["jitter_trial_counts"], {"-8": 1, "0": 2})
+        self.assertEqual(run["totals"]["block_size_trial_counts"], {"1": 3})
+        self.assertEqual(run["totals"]["bit_metric_trial_count"], 1)
 
 
     def test_run_one_retains_measurements_for_matched_and_rejected_candidates(self):
