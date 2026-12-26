@@ -28,6 +28,7 @@ set -- \
     --reference-dir "$REFERENCE_DIR" \
     --dial-mhz "${WSPR_DIAL_MHZ:-14.0956}" \
     --frequency-tolerance-hz "${WSPR_BENCH_FREQ_TOLERANCE_HZ:-5.0}" \
+    --time-tolerance-seconds "${WSPR_BENCH_TIME_TOLERANCE_SECONDS:-1.0}" \
     --candidate-limits "${WSPR_BENCH_CANDIDATE_LIMITS:-8,16,24}"
 
 # Retain the old environment variable as a single-limit override.
