@@ -460,6 +460,7 @@ def summarize_run(max_candidates, results, skipped, decoder="legacy"):
                 "pass": pass_number,
                 "files_with_pass": 0,
                 "coarse_max_drift_hz": pass_stats.get("coarse_max_drift_hz"),
+                "fine_drift_range_hz": pass_stats.get("fine_drift_range_hz"),
                 "min_sync_threshold": pass_stats.get("min_sync_threshold"),
                 **{field: 0 for field in pass_fields},
             })
