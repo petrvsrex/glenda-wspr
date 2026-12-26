@@ -325,7 +325,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			}
 			attempt.FineSyncAttempted = true
 			passStats.FineSyncAttempts++
-			fine, fineErr := FindFineSync(working, coarseSync, options.Fine)
+			fine, fineErr := FindFineSync(working, coarseSync, passOptions.Fine)
 			if fineErr != nil {
 				attempt.Status = "fine-sync-error"
 				attempt.Error = fineErr.Error()
