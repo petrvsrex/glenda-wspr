@@ -138,8 +138,10 @@ type DecodedSignal struct {
 // DecodePassStats summarizes one complete acquisition/decode/subtraction
 // pass. A pass always uses a fresh spectrum of the current residual signal.
 type DecodePassStats struct {
-	Pass                 int    `json:"pass"`
-	CandidatesAcquired   int    `json:"candidates_acquired"`
+	Pass                 int     `json:"pass"`
+	CoarseMaxDriftHz     int     `json:"coarse_max_drift_hz"`
+	MinSyncThreshold     float64 `json:"min_sync_threshold"`
+	CandidatesAcquired   int     `json:"candidates_acquired"`
 	CoarseAboveThreshold int    `json:"coarse_above_threshold"`
 	FineSyncAttempts     int    `json:"fine_sync_attempts"`
 	FineSynchronized     int    `json:"fine_synchronized"`
@@ -231,7 +233,11 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			minSync = passOptions.DeepPassMinSync
 		}
 
-		passStats := DecodePassStats{Pass: pass}
+		passStats := DecodePassStats{
+			Pass:             pass,
+			CoarseMaxDriftHz: passOptions.Coarse.MaxDriftHz,
+			MinSyncThreshold: minSync,
+		}
 
 		// Recalculate all spectral data from the current residual. This is the
 		// essential feedback step after one or more coherent subtractions.
@@ -266,8 +272,14 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 		}
 		// minsync2 is applied after refinement. FindFineSync independently
 		// applies minsync1 (0.10) to decide whether its fine grid is searched.
+		// Count coarse hypotheses above minsync1 for diagnostics, but do not
+		// discard weaker ones before the upstream refinement sequence.
 		ordered := append([]CoarseSync(nil), coarse...)
-		passStats.CoarseAboveThreshold = len(ordered)
+		for _, sync := range coarse {
+			if sync.Sync >= options.Fine.MinSyncForFineSearch {
+				passStats.CoarseAboveThreshold++
+			}
+		}
 		sort.SliceStable(ordered, func(i, j int) bool {
 			if ordered[i].Sync == ordered[j].Sync {
 				return ordered[i].Candidate.SignalToNoiseDB > ordered[j].Candidate.SignalToNoiseDB
