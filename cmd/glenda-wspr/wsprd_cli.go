@@ -294,10 +294,10 @@ func writeWSPRDecoderReport(report wsprdDecoderReport, jsonOutput bool) error {
 	fmt.Printf("Decode passes:             %d (maximum %d)\n", len(report.Passes), report.MaxPasses)
 	fmt.Printf("Elapsed:                   %.3f seconds\n", report.ElapsedSeconds)
 	for _, pass := range report.Passes {
-		fmt.Printf("  Pass %d: drift<=%d Hz min-sync=%.2f acquired=%d fine-grid=%d fine=%d attempts=%d block-trials=%d fec=%d decoded=%d subtracted=%d",
+		fmt.Printf("  Pass %d: drift<=%d Hz min-sync=%.2f acquired=%d fine-grid=%d fine=%d attempts=%d block-trials=%d fano=%d fec=%d decoded=%d subtracted=%d",
 			pass.Pass+1, pass.CoarseMaxDriftHz, pass.MinSyncThreshold,
 			pass.CandidatesAcquired, pass.FineGridSearches, pass.FineSynchronized,
-			pass.DecodeAttempts, pass.BlockDecodeTrials, pass.FECDecoded, pass.Decoded, pass.Subtracted)
+			pass.DecodeAttempts, pass.BlockDecodeTrials, pass.FanoDecoded, pass.FECDecoded, pass.Decoded, pass.Subtracted)
 		if pass.StopReason != "" {
 			fmt.Printf(" stop=%q", pass.StopReason)
 		}
