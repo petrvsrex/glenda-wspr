@@ -88,6 +88,11 @@ type CandidateAttempt struct {
 	CandidateIndex     int                  `json:"candidate_index"`
 	Candidate          Candidate            `json:"candidate"`
 	CoarseSync         float64              `json:"coarse_sync"`
+	CoarseStartSample   int                  `json:"coarse_start_sample"`
+	CoarseTimeOffsetSeconds float64           `json:"coarse_time_offset_seconds"`
+	CoarseFrequencyOffsetHz float64           `json:"coarse_frequency_offset_hz"`
+	CoarseDriftHz      float64              `json:"coarse_drift_hz"`
+	CoarseValidSymbols int                  `json:"coarse_valid_symbols"`
 	FineSyncAttempted  bool                 `json:"fine_sync_attempted"`
 	FineSearchApplied  bool                 `json:"fine_search_applied"`
 	FineSync           float64              `json:"fine_sync,omitempty"`
@@ -242,8 +247,13 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 					Pass:           pass,
 					CandidateIndex: sync.CandidateIndex,
 					Candidate:      sync.Candidate,
-					CoarseSync:     sync.Sync,
-					Status:         "below-coarse-sync-threshold",
+					CoarseSync:              sync.Sync,
+					CoarseStartSample:      sync.StartOffsetSamples,
+					CoarseTimeOffsetSeconds: sync.TimeOffsetSeconds,
+					CoarseFrequencyOffsetHz: sync.FrequencyOffsetHz,
+					CoarseDriftHz:           float64(sync.DriftHz),
+					CoarseValidSymbols:      sync.ValidSymbols,
+					Status:                  "below-coarse-sync-threshold",
 				})
 				continue
 			}
@@ -262,8 +272,13 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 					Pass:           pass,
 					CandidateIndex: skipped.CandidateIndex,
 					Candidate:      skipped.Candidate,
-					CoarseSync:     skipped.Sync,
-					Status:         "fine-sync-limit",
+					CoarseSync:              skipped.Sync,
+					CoarseStartSample:      skipped.StartOffsetSamples,
+					CoarseTimeOffsetSeconds: skipped.TimeOffsetSeconds,
+					CoarseFrequencyOffsetHz: skipped.FrequencyOffsetHz,
+					CoarseDriftHz:           float64(skipped.DriftHz),
+					CoarseValidSymbols:      skipped.ValidSymbols,
+					Status:                  "fine-sync-limit",
 				})
 			}
 			ordered = ordered[:options.MaxFineCandidates]
@@ -275,8 +290,13 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				Pass:           pass,
 				CandidateIndex: coarseSync.CandidateIndex,
 				Candidate:      coarseSync.Candidate,
-				CoarseSync:     coarseSync.Sync,
-				Status:         "fine-sync-pending",
+					CoarseSync:              coarseSync.Sync,
+					CoarseStartSample:      coarseSync.StartOffsetSamples,
+					CoarseTimeOffsetSeconds: coarseSync.TimeOffsetSeconds,
+					CoarseFrequencyOffsetHz: coarseSync.FrequencyOffsetHz,
+					CoarseDriftHz:           float64(coarseSync.DriftHz),
+					CoarseValidSymbols:      coarseSync.ValidSymbols,
+				Status:                  "fine-sync-pending",
 			}
 			attempt.FineSyncAttempted = true
 			passStats.FineSyncAttempts++
