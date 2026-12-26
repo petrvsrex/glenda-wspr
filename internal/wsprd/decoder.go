@@ -88,7 +88,7 @@ type BlockDecodeTrial struct {
 
 // CandidateAttempt records the outcome of processing one acquired spectral
 // candidate in one pass. Every acquired candidate is retained, including
-// coarse-sync rejects and candidates outside the fine-sync shortlist.
+// fine-sync rejections and candidates outside the fine-sync shortlist.
 type CandidateAttempt struct {
 	Pass               int                  `json:"pass"`
 	CandidateIndex     int                  `json:"candidate_index"`
@@ -145,7 +145,7 @@ type DecodePassStats struct {
 	MinSyncThreshold     float64 `json:"min_sync_threshold"`
 	CandidatesAcquired   int     `json:"candidates_acquired"`
 	FECDecoded           int     `json:"fec_decoded"`
-	CoarseAboveThreshold int    `json:"coarse_above_threshold"`
+	FineGridSearches     int    `json:"fine_grid_searches"`
 	FineSyncAttempts     int    `json:"fine_sync_attempts"`
 	FineSynchronized     int    `json:"fine_synchronized"`
 	DecodeAttempts       int    `json:"decode_attempts"`
@@ -276,15 +276,9 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			return result, fmt.Errorf("pass %d: coarse synchronization: %w", pass, err)
 		}
 		// minsync2 is applied after refinement. FindFineSync independently
-		// applies minsync1 (0.10) to decide whether its fine grid is searched.
-		// Count coarse hypotheses above minsync1 for diagnostics, but do not
-		// discard weaker ones before the upstream refinement sequence.
+		// applies minsync1 (0.10) after its initial time/frequency/drift
+		// refinement; do not discard weaker coarse hypotheses prematurely.
 		ordered := append([]CoarseSync(nil), coarse...)
-		for _, sync := range coarse {
-			if sync.Sync >= options.Fine.MinSyncForFineSearch {
-				passStats.CoarseAboveThreshold++
-			}
-		}
 		sort.SliceStable(ordered, func(i, j int) bool {
 			if ordered[i].Sync == ordered[j].Sync {
 				return ordered[i].Candidate.SignalToNoiseDB > ordered[j].Candidate.SignalToNoiseDB
@@ -333,6 +327,9 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				continue
 			}
 			attempt.FineSearchApplied = fine.FineSearchApplied
+			if fine.FineSearchApplied {
+				passStats.FineGridSearches++
+			}
 			attempt.FineSync = fine.Sync
 			attempt.StartSample = fine.StartSample
 			attempt.FrequencyOffsetHz = fine.FrequencyOffsetHz
