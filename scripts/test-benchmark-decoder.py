@@ -182,6 +182,13 @@ class BenchmarkParserTests(unittest.TestCase):
                     "fec_status": "rejected",
                     "fec_error": "Fano timeout",
                 },
+                {
+                    "index": 3,
+                    "center_hz": 1520.0,
+                    "quality_score": 0.6,
+                    "fec_status": "unconfirmed",
+                    "message": {"type": 1, "callsign": "W9XYZ", "locator": "EM10", "power_dbm": 23},
+                },
             ],
         }
         with tempfile.TemporaryDirectory() as directory:
@@ -200,16 +207,28 @@ class BenchmarkParserTests(unittest.TestCase):
                 "power_dbm": 10,
                 "frequency_hz": 1499.8,
             }]
-            result = MODULE.run_one(fake_binary, wav_path, reference, 5.0, 24, "wsprd")
+            independent_reference = [{
+                "type": 1,
+                "callsign": "W9XYZ",
+                "locator": "EM10",
+                "power_dbm": 23,
+                "frequency_hz": 1520.0,
+            }]
+            result = MODULE.run_one(
+                fake_binary, wav_path, reference, 5.0, 24, "wsprd",
+                independent_reference,
+            )
 
         self.assertEqual(result["decoder"], "wsprd")
         self.assertEqual(result["candidate_count"], 7)
         self.assertEqual(result["refined_candidates"], 3)
-        self.assertEqual(result["glenda_valid_payloads"], 1)
+        self.assertEqual(result["glenda_valid_payloads"], 2)
         self.assertEqual(result["matched"], 1)
+        self.assertEqual(result["independently_confirmed"], 1)
         measurements = {item["index"]: item for item in result["candidate_measurements"]}
         self.assertEqual(measurements[1]["reference_status"], "matched")
         self.assertEqual(measurements[2]["reference_status"], "not_decoded")
+        self.assertEqual(measurements[3]["classification"], "extra_independently_confirmed")
 
 if __name__ == "__main__":
     unittest.main()
