@@ -180,6 +180,51 @@ class BenchmarkParserTests(unittest.TestCase):
         self.assertEqual(measurements[2]["classification"], "not_decoded")
         self.assertEqual(result["matches"][0]["candidate"]["quality_score"], 0.9)
 
+    def test_run_one_classifies_unverified_unique_and_suppressed_duplicates(self):
+        fake_report = {
+            "candidate_count": 3,
+            "refined_candidates": 2,
+            "candidates": [
+                {
+                    "index": 1,
+                    "center_hz": 1500.0,
+                    "fec_status": "unconfirmed",
+                    "message": {"type": 1, "callsign": "K1ABC", "locator": "FN42", "power_dbm": 37},
+                },
+                {
+                    "index": 2,
+                    "center_hz": 1500.1,
+                    "fec_status": "duplicate",
+                    "message": {"type": 1, "callsign": "K1ABC", "locator": "FN42", "power_dbm": 37},
+                },
+                {
+                    "index": 3,
+                    "center_hz": 1510.0,
+                    "fec_status": "rejected",
+                    "fec_error": "Fano decoder timed out",
+                },
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fake_binary = root / "fake-glenda"
+            fake_binary.write_text(
+                "#!/usr/bin/env python3\\nimport json\\nprint(json.dumps(" + repr(fake_report) + "))\\n"
+            )
+            fake_binary.chmod(0o755)
+            wav_path = root / "sample.wav"
+            wav_path.write_bytes(b"not read by the fake binary")
+            result = MODULE.run_one(fake_binary, wav_path, [], 5.0, 8)
+
+        measurements = {item["index"]: item for item in result["candidate_measurements"]}
+        self.assertEqual(measurements[1]["classification"], "extra_unique_unverified")
+        self.assertEqual(measurements[2]["classification"], "duplicate_suppressed")
+        self.assertEqual(measurements[3]["classification"], "not_decoded")
+        totals = MODULE.summarize_run(8, [result], [])["totals"]
+        self.assertEqual(totals["classification_counts"]["extra_unique_unverified"], 1)
+        self.assertEqual(totals["classification_counts"]["duplicate_suppressed"], 1)
+        self.assertEqual(totals["classification_counts"]["verified_false"], 0)
+
     def test_run_one_wsprd_uses_fine_candidate_limit_and_aggregate_count(self):
         fake_report = {
             "candidate_count": 7,
