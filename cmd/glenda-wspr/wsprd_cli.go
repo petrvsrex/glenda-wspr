@@ -171,10 +171,14 @@ func buildWSPRDecoderReport(filename string, options wsprd.DecoderOptions) (wspr
 				CallHash15: attempt.Message.CallHash15,
 			}
 		}
-		if attempt.Status == "decoded" && message != nil {
-			fecStatus = "unconfirmed"
-		} else if attempt.Status == "duplicate-message" {
-			fecStatus = "duplicate"
+		if message != nil {
+			// A valid payload remains a successful FEC result even when the
+			// message limit prevents it from entering the accepted-message list.
+			if attempt.Status == "duplicate-message" {
+				fecStatus = "duplicate"
+			} else {
+				fecStatus = "unconfirmed"
+			}
 		}
 		var fanoMetric *int
 		var fanoPerBit *float64
