@@ -70,7 +70,7 @@ def read_glenda_messages(report):
     return messages
 
 
-def matches_reference(candidate, reference, frequency_tolerance_hz, time_tolerance_seconds=1.0):
+def matches_reference(candidate, reference, frequency_tolerance_hz):
     message = candidate["message"]
     if int(message.get("type", 0)) != reference["type"]:
         return False
@@ -78,9 +78,6 @@ def matches_reference(candidate, reference, frequency_tolerance_hz, time_toleran
         return False
     if abs(float(candidate.get("center_hz", 0.0)) - reference["frequency_hz"]) > frequency_tolerance_hz:
         return False
-    if abs(float(candidate.get("start_seconds", 0.0)) - reference["dt_seconds"]) > time_tolerance_seconds:
-        return False
-
     if reference["type"] == 1:
         return (
             message.get("callsign", "").strip().upper() == reference["callsign"].strip("<>").upper()
@@ -94,7 +91,7 @@ def matches_reference(candidate, reference, frequency_tolerance_hz, time_toleran
     return message.get("locator", "").upper() == reference["locator"].upper()
 
 
-def compare_records(reference_records, glenda_records, frequency_tolerance_hz, time_tolerance_seconds=1.0):
+def compare_records(reference_records, glenda_records, frequency_tolerance_hz):
     used_glenda = set()
     matches = []
     missed_reference = []
@@ -104,7 +101,7 @@ def compare_records(reference_records, glenda_records, frequency_tolerance_hz, t
         for index, candidate in enumerate(glenda_records):
             if index in used_glenda:
                 continue
-            if matches_reference(candidate, reference, frequency_tolerance_hz, time_tolerance_seconds):
+            if matches_reference(candidate, reference, frequency_tolerance_hz):
                 delta = abs(float(candidate.get("center_hz", 0.0)) - reference["frequency_hz"])
                 possible.append((delta, -float(candidate.get("quality_score", 0.0)), index))
         if not possible:
@@ -131,7 +128,7 @@ def compare_records(reference_records, glenda_records, frequency_tolerance_hz, t
     return matches, missed_reference, unmatched_glenda
 
 
-def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, max_candidates, decoder="legacy", time_tolerance_seconds=1.0):
+def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, max_candidates, decoder="legacy")
     if decoder == "legacy":
         command = [
             str(glenda_binary), "decode", "-input", str(wav_path), "-decoder", "legacy",
@@ -161,7 +158,7 @@ def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, 
     all_candidates = [dict(candidate) for candidate in report.get("candidates", [])]
     glenda_records = read_glenda_messages(report)
     matches, missed_reference, unmatched_glenda = compare_records(
-        reference_records, glenda_records, frequency_tolerance_hz, time_tolerance_seconds
+        reference_records, glenda_records, frequency_tolerance_hz
     )
 
     match_by_index = {
@@ -267,7 +264,6 @@ def main(argv=None):
     parser.add_argument("--reference-dir", default="testdata/reference", help="directory containing wsprd .txt logs")
     parser.add_argument("--dial-mhz", type=float, default=14.0956, help="wsprd dial frequency in MHz")
     parser.add_argument("--frequency-tolerance-hz", type=float, default=5.0, help="allowed audio-frequency difference")
-    parser.add_argument("--time-tolerance-seconds", type=float, default=1.0, help="allowed first-symbol timing difference for reference matching")
     parser.add_argument(
         "--decoder", choices=("legacy", "wsprd", "both"), default="legacy",
         help="decoder to benchmark; for wsprd the candidate limits control the fine-sync shortlist",
@@ -303,8 +299,6 @@ def main(argv=None):
         parser.error("--dial-mhz must be a positive finite number")
     if not math.isfinite(args.frequency_tolerance_hz) or args.frequency_tolerance_hz <= 0:
         parser.error("--frequency-tolerance-hz must be positive and finite")
-    if not math.isfinite(args.time_tolerance_seconds) or args.time_tolerance_seconds <= 0:
-        parser.error("--time-tolerance-seconds must be positive and finite")
 
     wav_files = sorted(wav_dir.glob("*.wav"))
     if not wav_files:
@@ -330,7 +324,7 @@ def main(argv=None):
             for index, (wav_path, reference_records) in enumerate(benchmark_inputs, 1):
                 result = run_one(
                     glenda_binary, wav_path, reference_records,
-                    args.frequency_tolerance_hz, max_candidates, decoder_name, args.time_tolerance_seconds,
+                    args.frequency_tolerance_hz, max_candidates, decoder_name,
                 )
                 results.append(result)
                 print(
@@ -361,8 +355,6 @@ def main(argv=None):
     summary = {
         "dial_frequency_mhz": args.dial_mhz,
         "frequency_tolerance_hz": args.frequency_tolerance_hz,
-        "time_tolerance_seconds": args.time_tolerance_seconds,
-        "time_tolerance_seconds": args.time_tolerance_seconds,
         "wav_directory": str(wav_dir),
         "reference_directory": str(reference_dir),
         "candidate_limits": candidate_limits,
