@@ -147,8 +147,8 @@ type DecodePassStats struct {
 	FineDriftRangeHz     float64 `json:"fine_drift_range_hz"`
 	MinSyncThreshold     float64 `json:"min_sync_threshold"`
 	CandidatesAcquired   int     `json:"candidates_acquired"`
-	FanoDecoded          int     `json:"fano_decoded"`
-	FECDecoded           int     `json:"fec_decoded"`
+	FanoDecoded          int     `json:"fano_decoded"` // Successful trellis decodes, before WSPR payload validation.
+	FECDecoded           int     `json:"fec_decoded"`  // Payloads accepted by the Go WSPR message unpacker.
 	FineGridSearches     int    `json:"fine_grid_searches"`
 	FineSyncAttempts     int    `json:"fine_sync_attempts"`
 	FineSynchronized     int    `json:"fine_synchronized"`
@@ -219,8 +219,8 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 
 	previousPassDecoded := 0
 	for pass := 0; pass < options.MaxPasses; pass++ {
-		// wsprd skips its second pass when the first pass found no valid
-		// decodes, but still runs the deep third pass.
+			// wsprd skips its second pass when the first pass produced no
+		// successful Fano decodes, but still runs the deep third pass.
 		if pass == 1 && previousPassDecoded == 0 && options.MaxPasses > 2 {
 			pass = 2
 			if pass >= options.MaxPasses {
