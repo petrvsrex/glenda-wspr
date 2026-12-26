@@ -136,6 +136,7 @@ class BenchmarkParserTests(unittest.TestCase):
     def test_summary_includes_runtime_and_candidate_measurement_aggregates(self):
         result = {
             "reference_count": 4,
+            "unverifiable_reference_count": 1,
             "candidate_count": 3,
             "refined_candidates": 3,
             "glenda_valid_payloads": 1,
@@ -187,6 +188,10 @@ class BenchmarkParserTests(unittest.TestCase):
             ],
         }
         run = MODULE.summarize_run(8, [result], [])
+        self.assertEqual(run["totals"]["verifiable_reference_messages"], 3)
+        self.assertEqual(run["totals"]["unverifiable_reference_messages"], 1)
+        self.assertAlmostEqual(run["reference_coverage_percent"], 25.0)
+        self.assertAlmostEqual(run["verifiable_reference_coverage_percent"], 100.0 / 3.0)
         self.assertEqual(run["totals"]["candidate_count"], 3)
         self.assertAlmostEqual(run["totals"]["elapsed_seconds"], 1.25)
         self.assertAlmostEqual(run["totals"]["mean_candidate_quality_score"], 0.5)
