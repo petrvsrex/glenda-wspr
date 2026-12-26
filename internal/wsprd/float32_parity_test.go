@@ -85,9 +85,24 @@ func TestNoncoherentSequenceDetectionMatchesWSPRDFloat32Reference(t *testing.T) 
 		Sync:              1,
 	}
 
-	for _, blockSize := range []int{1, 2, 3, 6, 9} {
-		t.Run("block-"+itoa(blockSize), func(t *testing.T) {
-			options := NoncoherentOptions{BlockSize: blockSize, SymbolFactor: 50}
+	cases := []struct {
+		blockSize int
+		bitMetric bool
+	}{
+		{blockSize: 1},
+		{blockSize: 2},
+		{blockSize: 3},
+		{blockSize: 6},
+		{blockSize: 9},
+		{blockSize: 1, bitMetric: true},
+	}
+	for _, tc := range cases {
+		name := "block-" + itoa(tc.blockSize)
+		if tc.bitMetric {
+			name += "-bitmetric"
+		}
+		t.Run(name, func(t *testing.T) {
+			options := NoncoherentOptions{BlockSize: tc.blockSize, SymbolFactor: 50, BitMetric: tc.bitMetric}
 			got, err := NoncoherentSequenceDetection(baseband, sync, options)
 			if err != nil {
 				t.Fatal(err)
