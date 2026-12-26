@@ -42,18 +42,48 @@ class BenchmarkParserTests(unittest.TestCase):
         candidates = [
             {"index": 1, "center_hz": 1382.0, "quality_score": 0.9, "message": {"type": 1, "callsign": "KI7RM", "locator": "CN85", "power_dbm": 37}},
             {"index": 2, "center_hz": 1401.0, "quality_score": 0.8, "message": {"type": 2, "callsign": "PJ4/K1ABC", "power_dbm": 37}},
-            {"index": 3, "center_hz": 1450.0, "quality_score": 0.7, "message": {"type": 3, "locator": "FK52UD", "power_dbm": 37}},
+            {"index": 3, "center_hz": 1450.0, "quality_score": 0.7, "message": {"type": 3, "locator": "FK52UD", "power_dbm": 37, "call_hash_15": MODULE.wspr_callsign_hash15("W9XYZ")}},
         ]
         references = [
             {"type": 1, "callsign": "KI7RM", "locator": "CN85", "power_dbm": 37, "frequency_hz": 1382.1},
             {"type": 2, "callsign": "PJ4/K1ABC", "locator": "", "power_dbm": 37, "frequency_hz": 1401.0},
-            {"type": 3, "callsign": "<...>", "locator": "FK52UD", "power_dbm": 37, "frequency_hz": 1450.0},
+            {"type": 3, "callsign": "W9XYZ", "locator": "FK52UD", "power_dbm": 37, "frequency_hz": 1450.0},
         ]
         matches, missed, unmatched = MODULE.compare_records(references, candidates, 1.0)
         self.assertEqual(len(matches), 3)
         self.assertEqual(missed, [])
         self.assertEqual(unmatched, [])
         self.assertEqual(matches[0]["candidate"]["quality_score"], 0.9)
+
+    def test_type3_unknown_callsign_hash_is_not_confirmed(self):
+        candidate = {
+            "index": 1,
+            "center_hz": 1450.0,
+            "message": {"type": 3, "locator": "FK52UD", "power_dbm": 37, "call_hash_15": 1234},
+        }
+        reference = {
+            "type": 3,
+            "callsign": "<...>",
+            "locator": "FK52UD",
+            "power_dbm": 37,
+            "frequency_hz": 1450.0,
+        }
+        self.assertFalse(MODULE.matches_reference(candidate, reference, 1.0))
+
+    def test_type3_wrong_callsign_hash_is_not_confirmed(self):
+        candidate = {
+            "index": 1,
+            "center_hz": 1450.0,
+            "message": {
+                "type": 3, "locator": "FK52UD", "power_dbm": 37,
+                "call_hash_15": MODULE.wspr_callsign_hash15("K1ABC"),
+            },
+        }
+        reference = {
+            "type": 3, "callsign": "W9XYZ", "locator": "FK52UD",
+            "power_dbm": 37, "frequency_hz": 1450.0,
+        }
+        self.assertFalse(MODULE.matches_reference(candidate, reference, 1.0))
 
     def test_frequency_mismatch_is_not_confirmed(self):
         candidate = {"index": 1, "center_hz": 1500.0, "message": {"type": 1, "callsign": "K1ABC", "locator": "FN42", "power_dbm": 37}}
@@ -76,6 +106,9 @@ class BenchmarkParserTests(unittest.TestCase):
         self.assertEqual(run["totals"]["candidate_count"], 3)
         self.assertAlmostEqual(run["totals"]["elapsed_seconds"], 1.25)
         self.assertAlmostEqual(run["totals"]["mean_candidate_quality_score"], 0.5)
+        self.assertEqual(run["totals"]["classification_counts"]["reference_matched"], 0)
+        self.assertEqual(run["totals"]["classification_counts"]["extra_independently_confirmed"], 0)
+        self.assertEqual(run["totals"]["classification_counts"]["verified_false"], 0)
 
 
     def test_run_one_retains_measurements_for_matched_and_rejected_candidates(self):
@@ -123,8 +156,10 @@ class BenchmarkParserTests(unittest.TestCase):
         self.assertEqual(result["candidate_count"], 2)
         measurements = {item["index"]: item for item in result["candidate_measurements"]}
         self.assertEqual(measurements[1]["reference_status"], "matched")
+        self.assertEqual(measurements[1]["classification"], "reference_matched")
         self.assertEqual(measurements[1]["fano_path_metric"], 1234)
         self.assertEqual(measurements[2]["reference_status"], "not_decoded")
+        self.assertEqual(measurements[2]["classification"], "not_decoded")
         self.assertEqual(result["matches"][0]["candidate"]["quality_score"], 0.9)
 
     def test_run_one_wsprd_uses_fine_candidate_limit_and_aggregate_count(self):
