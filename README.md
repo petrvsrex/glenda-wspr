@@ -143,14 +143,17 @@ refer to the fine-sync shortlist per pass, not the 200-entry spectral
 acquisition pool:
 
 ```sh
-WSPR_BENCH_DECODER=wsprd WSPR_BENCH_CANDIDATE_LIMITS=24 \
+WSPR_BENCH_DECODER=wsprd WSPR_BENCH_CANDIDATE_LIMITS=200 \
   WSPR_BENCH_OUTPUT=benchmark-wsprd.json ./scripts/benchmark-decoder.sh
 ```
 
-For a sensitivity/cost curve, omit `WSPR_BENCH_CANDIDATE_LIMITS` to run the
-default comparison at 8, 16 and 24 fine-sync candidates. `both` can still be
-used to compare the native decoder with the legacy experiment, but it does not
-replace the WSJT-X reference-log comparison.
+The 200-candidate run removes the additional Glenda fine-sync shortlist
+restriction and is the appropriate baseline for comparison with upstream
+`wsprd`. It can take considerably longer because full timing-jitter recovery
+is enabled. For a sensitivity/cost curve, use
+`WSPR_BENCH_CANDIDATE_LIMITS=8,16,24`. `both` can still be used to compare
+the native decoder with the legacy experiment, but it does not replace the
+WSJT-X reference-log comparison.
 
 `benchmark.json`, `testwavs/`, and generated binaries should remain outside Git.
 
