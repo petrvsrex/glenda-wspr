@@ -146,6 +146,7 @@ type DecodePassStats struct {
 	CoarseMaxDriftHz     int     `json:"coarse_max_drift_hz"`
 	MinSyncThreshold     float64 `json:"min_sync_threshold"`
 	CandidatesAcquired   int     `json:"candidates_acquired"`
+	FanoDecoded          int     `json:"fano_decoded"`
 	FECDecoded           int     `json:"fec_decoded"`
 	FineGridSearches     int    `json:"fine_grid_searches"`
 	FineSyncAttempts     int    `json:"fine_sync_attempts"`
@@ -433,7 +434,14 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				attempt.FanoMaxProgress = last.FanoMaxProgress
 			}
 			if decodeErr != nil {
-				attempt.Status = "demod-or-fano-rejected"
+				if errors.Is(decodeErr, ErrInvalidWSPRPayload) {
+					passStats.FanoDecoded++
+					attempt.SelectedJitterSamples = decodeJitter
+					attempt.FanoCompleted = true
+					attempt.Status = "fano-decoded-invalid-payload"
+				} else {
+					attempt.Status = "demod-or-fano-rejected"
+				}
 				attempt.Error = decodeErr.Error()
 				if blockSize != 0 {
 					attempt.BlockSize = blockSize
@@ -442,6 +450,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				continue
 			}
 
+			passStats.FanoDecoded++
 			attempt.BlockSize = blockSize
 			attempt.SelectedJitterSamples = decodeJitter
 			attempt.SoftSymbolRMS = demodulated.RMS
@@ -507,8 +516,8 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 
 		if passStats.StopReason == "" {
 			switch {
-			case passStats.FECDecoded == 0:
-				passStats.StopReason = "no valid FEC payloads decoded"
+			case passStats.FanoDecoded == 0:
+				passStats.StopReason = "Fano decoder produced no payload"
 			case options.MaxPasses == 1:
 				passStats.StopReason = "single-pass mode"
 			case passStats.Subtracted == 0:
@@ -516,7 +525,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			}
 		}
 		result.Passes = append(result.Passes, passStats)
-		previousPassDecoded = passStats.FECDecoded
+		previousPassDecoded = passStats.FanoDecoded
 
 		// Unlike a simple "stop on first empty pass" loop, wsprd may perform
 		// the deep third pass after an empty first or second pass.
@@ -740,8 +749,16 @@ func tryDecodeBlocks(baseband []complex64, fine FineSync, options DecoderOptions
 			trial.FanoCompleted = decoded.Cycles > 0 && !errors.Is(decodeErr, ErrFanoTimeout)
 			if decodeErr == nil {
 				trial.Status = "decoded"
+				trial.FanoCompleted = true
 				trials = append(trials, trial)
 				return decoded, demodulated, block.BlockSize, jitter, trials, nil
+			}
+			if errors.Is(decodeErr, ErrInvalidWSPRPayload) {
+				trial.Status = "fano-decoded-invalid-payload"
+				trial.FanoCompleted = true
+				trial.Error = decodeErr.Error()
+				trials = append(trials, trial)
+				return decoded, demodulated, block.BlockSize, jitter, trials, decodeErr
 			}
 			switch {
 			case errors.Is(decodeErr, ErrFanoRMSBelowLimit):
