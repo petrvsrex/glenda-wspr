@@ -95,8 +95,9 @@ func TestBuildWSPRDecoderReportFromEncodedWAV(t *testing.T) {
 			if len(candidate.BlockTrials) == 0 || candidate.BlockTrials[len(candidate.BlockTrials)-1].Status != "decoded" {
 				t.Errorf("decoded candidate is missing successful block-trial diagnostics: %+v", candidate.BlockTrials)
 			}
-			if candidate.BlockTrials[len(candidate.BlockTrials)-1].JitterSamples != 0 {
-				t.Errorf("first successful synthetic decode used jitter %+d; want zero-offset first trial", candidate.BlockTrials[len(candidate.BlockTrials)-1].JitterSamples)
+			if candidate.BlockTrials[len(candidate.BlockTrials)-1].JitterSamples != 0 ||
+				candidate.SelectedJitterSamples != 0 {
+				t.Errorf("first successful synthetic decode selected jitter %+d; want zero-offset first trial", candidate.SelectedJitterSamples)
 			}
 			if len(report.Passes) != 1 || report.Passes[0].CoarseMaxDriftHz != 4 ||
 				report.Passes[0].MinSyncThreshold != 0.12 {
