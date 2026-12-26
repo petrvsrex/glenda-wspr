@@ -102,6 +102,7 @@ func runDecode(args []string) error {
 	wsprdPasses := fs.Int("wsprd-passes", 3, "maximum native wsprd decode passes (1..5)")
 	wsprdWideband := fs.Bool("wsprd-wideband", false, "use the wider +/-150 Hz native wsprd acquisition range")
 	wsprdMoreCandidates := fs.Bool("wsprd-more-candidates", false, "enable wsprd's additional every-third-bin candidate acquisition")
+	wsprdQuick := fs.Bool("wsprd-quick", false, "disable wsprd's timing-jitter search (quick mode; lower sensitivity)")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), `Usage:
   glenda-wspr decode -input FILE [-decoder wsprd|legacy|compare] [-json]
@@ -149,6 +150,9 @@ Options:
 		if err != nil {
 			return err
 		}
+		if *wsprdQuick {
+			options.JitterOffsets = []int{0}
+		}
 		report, err := buildWSPRDecoderReport(*input, options)
 		if err != nil {
 			return err
@@ -179,6 +183,9 @@ Options:
 		wsprdOptions, err := makeWSPRDecoderOptions(*wsprdCandidates, *wsprdFineCandidates, *wsprdPasses, *wsprdWideband, *wsprdMoreCandidates)
 		if err != nil {
 			return err
+		}
+		if *wsprdQuick {
+			wsprdOptions.JitterOffsets = []int{0}
 		}
 		wsprdReport, err := buildWSPRDecoderReport(*input, wsprdOptions)
 		if err != nil {
