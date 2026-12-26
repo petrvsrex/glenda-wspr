@@ -180,3 +180,42 @@ belong to the subsequent decoder orchestration stage.
 The implementation is based on `subtract_signal2()` in the current official
 WSJT-X source:
 https://github.com/WSJTX/wsjtx/blob/master/lib/wsprd/wsprd.c.
+
+## Stage 7: iterative decoder orchestration
+
+`DecodeWSPR2` now connects the Stage 1-6 components into a complete native-Go
+WSPR-2 receive loop. It copies the supplied complex 375-Hz baseband, so the
+caller's input is never modified. `DecodeWSPR2PCM16` additionally performs the
+12-kHz PCM channelization; `DecodeWSPR2WAV` accepts a byte slice containing a
+mono, 16-bit PCM RIFF/WAVE recording.
+
+Each pass recalculates the spectrogram and averaged spectrum from the current
+residual, normalizes it, acquires up to the upstream 200 spectral candidates,
+and evaluates coarse synchronization. Candidates are ranked by coarse sync;
+only the best 24 per pass receive fine synchronization by default. This extra
+fine-sync cap is a Glenda resource bound, not an upstream wsprd limit. The
+first-pass and subsequent-pass sync gates default to 0.10 and 0.12, matching
+the upstream tuning constants. Fine-synchronized hypotheses that converge to
+the same start time and frequency are deduplicated before FEC attempts.
+
+For each remaining hypothesis the decoder tries noncoherent block sizes 1, 2,
+3, 6 and 9 in that order. The first valid Fano/payload decode is accepted. Its
+coherent signal component is then subtracted from the private working
+baseband. The next pass recomputes the spectrum from that residual, allowing
+signals masked by stronger transmissions to be acquired. The default is three
+passes and 50 output messages, corresponding to wsprd's default pass and
+result-array limits. If the first pass finds no message, later subtraction
+passes are skipped. A single-pass configuration disables subtraction.
+
+`DecoderResult` includes accepted messages, per-pass counters, and candidate
+attempt diagnostics. A `glenda-unmatched` distinction is not implied by this
+stage; independent WSJT-X reference comparison remains the benchmark's job.
+The 24-candidate fine-sync bound, deduplication tolerances and decoder stages
+are configurable through `DecoderOptions`. Use `DefaultDecoderOptions` before
+overriding individual values.
+
+The orchestration follows the three-pass and sync-threshold structure in the
+current upstream `wsprd.c` main loop. The per-candidate block-size fallback
+and bounded fine-sync shortlist are explicit Glenda policy choices and should
+be compared against the 66-file reference set before claiming parity with
+WSJT-X.

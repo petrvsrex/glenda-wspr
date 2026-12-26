@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package wsprd
+
+import (
+	"math"
+	"testing"
+
+	"github.com/petrvsrex/glenda-wspr/internal/wspr"
+)
+
+func TestDecodeWSPR2FindsSingleEncodedSignal(t *testing.T) {
+	word, err := wspr.PackType1("K1ABC", "FN42", 37)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseband := make([]complex64, WSPR2BasebandSamples)
+	addSyntheticWSPR(baseband, wspr.EncodeWord(word), 768, 7.32421875, 2.0, 0.1)
+
+	options := DefaultDecoderOptions()
+	options.Candidates.MaxCandidates = 60
+	options.MaxFineCandidates = 24
+	options.BlockSizes = []int{1, 2, 3}
+	options.MaxPasses = 1
+	got, err := DecodeWSPR2(baseband, options)
+	if err != nil {
+		t.Fatalf("DecodeWSPR2: %v", err)
+	}
+	if len(got.Messages) != 1 {
+		t.Fatalf("decoded %d messages; passes=%+v attempts=%+v", len(got.Messages), got.Passes, got.Attempts)
+	}
+	if got.Messages[0].PayloadWord != word {
+		t.Fatalf("payload %#013x, want %#013x", got.Messages[0].PayloadWord, word)
+	}
+	if got.Messages[0].BlockSize != 1 {
+		t.Errorf("block size %d, want 1", got.Messages[0].BlockSize)
+	}
+	if got.Messages[0].Subtraction != nil {
+		t.Error("single-pass mode must not subtract decoded signals")
+	}
+	if len(got.Passes) != 1 || got.Passes[0].Decoded != 1 {
+		t.Errorf("unexpected pass statistics: %+v", got.Passes)
+	}
+}
+
+func TestDecodeWSPR2SubtractionFindsSecondSignalOnNextPass(t *testing.T) {
+	firstWord, err := wspr.PackType1("K1ABC", "FN42", 37)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondWord, err := wspr.PackType1("W9XYZ", "EM10", 23)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseband := make([]complex64, WSPR2BasebandSamples)
+	// The weaker transmission is deliberately below the first one in level.
+	// Both have the same timing but occupy well-separated WSPR channels.
+	addSyntheticWSPR(baseband, wspr.EncodeWord(firstWord), 768, -28.0, 0.5, 0.10)
+	addSyntheticWSPR(baseband, wspr.EncodeWord(secondWord), 768, 34.0, -0.5, 0.045)
+
+	options := DefaultDecoderOptions()
+	options.Candidates.MaxCandidates = 1
+	options.MaxFineCandidates = 1
+	options.BlockSizes = []int{1, 2, 3, 6}
+	options.MaxPasses = 3
+	got, err := DecodeWSPR2(baseband, options)
+	if err != nil {
+		t.Fatalf("DecodeWSPR2: %v", err)
+	}
+	found := map[uint64]int{}
+	for _, message := range got.Messages {
+		found[message.PayloadWord] = message.Pass
+	}
+	if _, ok := found[firstWord]; !ok {
+		t.Fatalf("strong signal was not decoded; messages=%+v passes=%+v attempts=%+v", got.Messages, got.Passes, got.Attempts)
+	}
+	if _, ok := found[secondWord]; !ok {
+		t.Fatalf("weak signal was not decoded; messages=%+v passes=%+v attempts=%+v", got.Messages, got.Passes, got.Attempts)
+	}
+	if len(got.Passes) < 2 {
+		t.Fatalf("got %d passes, want re-search after subtraction: %+v", len(got.Passes), got.Passes)
+	}
+	if got.Passes[0].Subtracted != 1 {
+		t.Fatalf("first pass subtracted %d signals, want 1: %+v", got.Passes[0].Subtracted, got.Passes)
+	}
+	if got.Passes[1].Decoded < 1 {
+		t.Fatalf("second pass did not decode the residual signal: %+v", got.Passes)
+	}
+	if found[firstWord] != 0 {
+		t.Fatalf("strong signal decoded on pass %d, want pass 0", found[firstWord])
+	}
+	if found[secondWord] < 1 {
+		t.Fatalf("weak signal decoded on pass %d, want a later pass", found[secondWord])
+	}
+}
+
+func TestDecoderOptionsDefaultAndValidation(t *testing.T) {
+	got, err := normalizeDecoderOptions(DecoderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MaxPasses != 3 || got.MaxFineCandidates != 24 || got.Candidates.MaxCandidates != 200 {
+		t.Fatalf("unexpected defaults: %+v", got)
+	}
+	bad := DefaultDecoderOptions()
+	bad.MaxPasses = 0 - 1
+	if _, err := normalizeDecoderOptions(bad); err == nil {
+		t.Fatal("expected invalid pass count")
+	}
+	bad = DefaultDecoderOptions()
+	bad.BlockSizes = []int{1, 1}
+	if _, err := normalizeDecoderOptions(bad); err == nil {
+		t.Fatal("expected duplicate block-size error")
+	}
+}
+
+func TestDecodeWSPR2DoesNotModifyInput(t *testing.T) {
+	word, err := wspr.PackType1("K1ABC", "FN42", 37)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseband := make([]complex64, WSPR2BasebandSamples)
+	addSyntheticWSPR(baseband, wspr.EncodeWord(word), 768, 0, 0, 0.1)
+	original := append([]complex64(nil), baseband...)
+	options := DefaultDecoderOptions()
+	options.MaxPasses = 1
+	options.Candidates.MaxCandidates = 40
+	options.MaxFineCandidates = 12
+	_, err = DecodeWSPR2(baseband, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range baseband {
+		if baseband[i] != original[i] {
+			t.Fatalf("input sample %d was modified", i)
+		}
+	}
+}
+
+func TestDuplicateFineSyncUsesBothFrequencyAndTime(t *testing.T) {
+	options := DefaultDecoderOptions()
+	prior := FineSync{StartSample: 1000, FrequencyOffsetHz: 10}
+	close := FineSync{StartSample: 1040, FrequencyOffsetHz: 10.5}
+	if _, ok := findDuplicateFineSync([]FineSync{prior}, close, options); !ok {
+		t.Fatal("near-identical synchronization hypotheses should be duplicates")
+	}
+	separateTime := FineSync{StartSample: 1200, FrequencyOffsetHz: 10.5}
+	if _, ok := findDuplicateFineSync([]FineSync{prior}, separateTime, options); ok {
+		t.Fatal("different transmission times must not be deduplicated")
+	}
+	separateFrequency := FineSync{StartSample: 1040, FrequencyOffsetHz: 11}
+	if _, ok := findDuplicateFineSync([]FineSync{prior}, separateFrequency, options); ok {
+		t.Fatal("frequency separation outside tolerance must not be deduplicated")
+	}
+}
+
+func TestAveragePowerFromSpectrogramMatchesPublicHelper(t *testing.T) {
+	baseband := make([]complex64, WSPR2BasebandSamples)
+	for i := range baseband {
+		phase := 2 * math.Pi * 13 * float64(i) / WSPR2BasebandSampleRate
+		baseband[i] = complex(float32(0.1*math.Cos(phase)), float32(0.1*math.Sin(phase)))
+	}
+	spectrogram, err := ComputePowerSpectrogram(baseband)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := averagePowerFromSpectrogram(spectrogram)
+	want, err := AveragePowerSpectrum(baseband)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range got {
+		if math.Abs(got[i]-want[i]) > math.Max(1e-5, math.Abs(want[i])*1e-6) {
+			t.Fatalf("bin %d average %.9g, public helper %.9g", i, got[i], want[i])
+		}
+	}
+}
+
+func TestDecodeWSPR2SilenceReturnsEmptyResult(t *testing.T) {
+	baseband := make([]complex64, WSPR2BasebandSamples)
+	got, err := DecodeWSPR2(baseband, DecoderOptions{})
+	if err != nil {
+		t.Fatalf("DecodeWSPR2 silence: %v", err)
+	}
+	if len(got.Messages) != 0 {
+		t.Fatalf("silence produced %d messages", len(got.Messages))
+	}
+	if len(got.Passes) != 1 || got.Passes[0].StopReason != "residual spectrum is empty" {
+		t.Fatalf("unexpected silence diagnostics: %+v", got.Passes)
+	}
+}
+
+func TestDecodeWSPR2PCM16RejectsUnsupportedSampleRate(t *testing.T) {
+	if _, err := DecodeWSPR2PCM16([]int16{1, 2, 3}, 44100, DecoderOptions{}); err == nil {
+		t.Fatal("expected unsupported sample-rate error")
+	}
+}
+
+func TestDecodeWSPR2WAVRejectsMalformedInput(t *testing.T) {
+	if _, err := DecodeWSPR2WAV([]byte("not a WAV"), DecoderOptions{}); err == nil {
+		t.Fatal("expected malformed WAV error")
+	}
+}
+
+func TestDecodeWSPR2FindsType1Type2AndType3InOneRecording(t *testing.T) {
+	cases := []struct {
+		name      string
+		word      uint64
+		frequency float64
+	}{
+		{name: "type1", frequency: -34.0},
+		{name: "type2", frequency: 0.0},
+		{name: "type3", frequency: 35.0},
+	}
+	var err error
+	cases[0].word, err = wspr.PackType1("K1ABC", "FN42", 37)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases[1].word, err = wspr.PackType2("PJ4/K1ABC", 37)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases[2].word, err = wspr.PackType3("W9XYZ", "EM10AB", 23)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	baseband := make([]complex64, WSPR2BasebandSamples)
+	for _, tc := range cases {
+		addSyntheticWSPR(baseband, wspr.EncodeWord(tc.word), 768, tc.frequency, 0, 0.08)
+	}
+	options := DefaultDecoderOptions()
+	options.Candidates.MaxCandidates = 100
+	options.MaxFineCandidates = 40
+	options.BlockSizes = []int{1, 2, 3, 6}
+	options.MaxPasses = 1
+	got, err := DecodeWSPR2(baseband, options)
+	if err != nil {
+		t.Fatalf("DecodeWSPR2: %v", err)
+	}
+	found := make(map[uint64]bool, len(got.Messages))
+	for _, message := range got.Messages {
+		found[message.PayloadWord] = true
+	}
+	for _, tc := range cases {
+		if !found[tc.word] {
+			t.Errorf("%s payload %#013x not decoded; got=%+v passes=%+v attempts=%+v", tc.name, tc.word, got.Messages, got.Passes, got.Attempts)
+		}
+	}
+}

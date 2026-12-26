@@ -1,0 +1,520 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package wsprd
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+
+	"github.com/petrvsrex/glenda-wspr/internal/wav"
+	"github.com/petrvsrex/glenda-wspr/internal/wspr"
+)
+
+const (
+	wsprdDefaultPasses             = 3
+	wsprdDefaultMaxFineCandidates  = 24
+	wsprdDefaultMaxMessages        = 50
+	wsprdFirstPassMinSync          = 0.10
+	wsprdLaterPassMinSync          = 0.12
+	wsprdDuplicateFrequencyHz      = 0.75
+	wsprdDuplicateStartSampleLimit = 64
+)
+
+// DecoderOptions configures the complete WSPR-2 receive path. Zero-valued
+// groups select wsprd-compatible defaults. Start with DefaultDecoderOptions
+// when overriding only selected fields.
+type DecoderOptions struct {
+	Candidates            CandidateOptions  `json:"candidates"`
+	Coarse                CoarseSyncOptions `json:"coarse_sync"`
+	Fine                  FineSyncOptions   `json:"fine_sync"`
+	Fano                  FanoOptions       `json:"fano"`
+	BlockSizes            []int             `json:"block_sizes"`
+	SymbolFactor          float64           `json:"symbol_factor"`
+	BitMetric             bool              `json:"bit_metric"`
+	MaxPasses             int               `json:"max_passes"`
+	MaxFineCandidates     int               `json:"max_fine_candidates"`
+	MaxMessages           int               `json:"max_messages"`
+	FirstPassMinSync      float64           `json:"first_pass_min_sync"`
+	LaterPassMinSync      float64           `json:"later_pass_min_sync"`
+	DuplicateFrequencyHz  float64           `json:"duplicate_frequency_hz"`
+	DuplicateStartSamples int               `json:"duplicate_start_samples"`
+}
+
+// DefaultDecoderOptions returns a bounded, three-pass configuration. The
+// spectral acquisition pool follows wsprd's 200-candidate capacity; at most
+// 24 candidates per pass receive the more expensive fine synchronization.
+// This secondary cap is deliberately conservative for Glenda's slower targets.
+func DefaultDecoderOptions() DecoderOptions {
+	return DecoderOptions{
+		Candidates:            DefaultCandidateOptions(),
+		Coarse:                DefaultCoarseSyncOptions(),
+		Fine:                  DefaultFineSyncOptions(),
+		Fano:                  DefaultFanoOptions(),
+		BlockSizes:            []int{1, 2, 3, 6, 9},
+		SymbolFactor:          wsprdDefaultSymbolFact,
+		MaxPasses:             wsprdDefaultPasses,
+		MaxFineCandidates:     wsprdDefaultMaxFineCandidates,
+		MaxMessages:           wsprdDefaultMaxMessages,
+		FirstPassMinSync:      wsprdFirstPassMinSync,
+		LaterPassMinSync:      wsprdLaterPassMinSync,
+		DuplicateFrequencyHz:  wsprdDuplicateFrequencyHz,
+		DuplicateStartSamples: wsprdDuplicateStartSampleLimit,
+	}
+}
+
+// CandidateAttempt records the outcome of processing one candidate in one
+// pass. Failed and duplicate candidates remain visible for diagnostics.
+type CandidateAttempt struct {
+	Pass              int                  `json:"pass"`
+	CandidateIndex    int                  `json:"candidate_index"`
+	Candidate         Candidate            `json:"candidate"`
+	CoarseSync        float64              `json:"coarse_sync"`
+	FineSync          float64              `json:"fine_sync,omitempty"`
+	StartSample       int                  `json:"start_sample,omitempty"`
+	FrequencyOffsetHz float64              `json:"frequency_offset_hz,omitempty"`
+	DriftHz           float64              `json:"drift_hz,omitempty"`
+	BlockSize         int                  `json:"block_size,omitempty"`
+	FanoMetric        int                  `json:"fano_metric,omitempty"`
+	FanoCycles        uint32               `json:"fano_cycles,omitempty"`
+	Message           *wspr.DecodedMessage `json:"message,omitempty"`
+	Status            string               `json:"status"`
+	Error             string               `json:"error,omitempty"`
+}
+
+// DecodedSignal contains one accepted WSPR message and the measurements used
+// to obtain and subtract it.
+type DecodedSignal struct {
+	Pass             int                     `json:"pass"`
+	Candidate        Candidate               `json:"candidate"`
+	Coarse           CoarseSync              `json:"coarse"`
+	Fine             FineSync                `json:"fine"`
+	Message          wspr.DecodedMessage     `json:"message"`
+	PayloadWord      uint64                  `json:"payload_word"`
+	BlockSize        int                     `json:"block_size"`
+	SoftSymbolRMS    float64                 `json:"soft_symbol_rms"`
+	FanoMetric       int                     `json:"fano_metric"`
+	FanoCycles       uint32                  `json:"fano_cycles"`
+	FanoMaxProgress  int                     `json:"fano_max_progress"`
+	Subtraction      *SignalSubtractionStats `json:"subtraction,omitempty"`
+	SubtractionError string                  `json:"subtraction_error,omitempty"`
+}
+
+// DecodePassStats summarizes one complete acquisition/decode/subtraction
+// pass. A pass always uses a fresh spectrum of the current residual signal.
+type DecodePassStats struct {
+	Pass                 int    `json:"pass"`
+	CandidatesAcquired   int    `json:"candidates_acquired"`
+	CoarseAboveThreshold int    `json:"coarse_above_threshold"`
+	FineSynchronized     int    `json:"fine_synchronized"`
+	DecodeAttempts       int    `json:"decode_attempts"`
+	Decoded              int    `json:"decoded"`
+	Subtracted           int    `json:"subtracted"`
+	StopReason           string `json:"stop_reason,omitempty"`
+}
+
+// DecoderResult contains all messages and diagnostics from the iterative
+// decode. The input baseband is never modified; subtraction occurs on a
+// private working copy that is discarded when decoding returns.
+type DecoderResult struct {
+	Messages []DecodedSignal    `json:"messages"`
+	Passes   []DecodePassStats  `json:"passes"`
+	Attempts []CandidateAttempt `json:"candidate_attempts"`
+}
+
+// DecodeWSPR2PCM16 converts a mono 12-kHz PCM recording to the 375-Hz complex
+// WSPR-2 baseband and runs the iterative decoder. The WAV parser is separate;
+// callers that already have decoded PCM samples can use this entry point.
+func DecodeWSPR2PCM16(samples []int16, sampleRate int, options DecoderOptions) (DecoderResult, error) {
+	baseband, err := DownconvertWSPR2(samples, sampleRate)
+	if err != nil {
+		return DecoderResult{}, fmt.Errorf("WSPR-2 channelization: %w", err)
+	}
+	return DecodeWSPR2(baseband, options)
+}
+
+// DecodeWSPR2WAV reads mono 16-bit PCM RIFF/WAVE audio and runs the iterative
+// WSPR-2 decoder. Only the PCM WAV subset supported by internal/wav is accepted.
+func DecodeWSPR2WAV(data []byte, options DecoderOptions) (DecoderResult, error) {
+	sampleRate, samples, err := wav.ReadPCM16(bytes.NewReader(data))
+	if err != nil {
+		return DecoderResult{}, fmt.Errorf("read WSPR WAV: %w", err)
+	}
+	return DecodeWSPR2PCM16(samples, int(sampleRate), options)
+}
+
+// DecodeWSPR2 runs the complete native-Go WSPR-2 receive chain on 375-Hz
+// complex baseband samples. It performs up to three passes by default. After
+// a valid Fano decode, the corresponding coherent signal is subtracted from
+// the working recording; the next pass recalculates its spectrum and searches
+// the residual for weaker transmissions.
+func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, error) {
+	options, err := normalizeDecoderOptions(options)
+	if err != nil {
+		return DecoderResult{}, err
+	}
+	if len(baseband) < wsprdSpectrumFFTSize {
+		return DecoderResult{}, fmt.Errorf("WSPR-2 decoder requires at least %d baseband samples", wsprdSpectrumFFTSize)
+	}
+	for index, sample := range baseband {
+		if !finite(float64(real(sample))) || !finite(float64(imag(sample))) {
+			return DecoderResult{}, fmt.Errorf("baseband sample %d is not finite", index)
+		}
+	}
+
+	working := append([]complex64(nil), baseband...)
+	result := DecoderResult{
+		Messages: make([]DecodedSignal, 0, options.MaxMessages),
+		Passes:   make([]DecodePassStats, 0, options.MaxPasses),
+		Attempts: make([]CandidateAttempt, 0),
+	}
+
+	for pass := 0; pass < options.MaxPasses; pass++ {
+		passStats := DecodePassStats{Pass: pass}
+
+		// Recalculate all spectral data from the current residual. This is the
+		// essential feedback step after one or more coherent subtractions.
+		spectrogram, err := ComputePowerSpectrogram(working)
+		if err != nil {
+			return result, fmt.Errorf("pass %d: compute power spectrogram: %w", pass, err)
+		}
+		averaged := averagePowerFromSpectrogram(spectrogram)
+		if !hasPositivePower(averaged) {
+			passStats.StopReason = "residual spectrum is empty"
+			result.Passes = append(result.Passes, passStats)
+			break
+		}
+		spectrum, err := NormalizeSpectrum(averaged)
+		if err != nil {
+			return result, fmt.Errorf("pass %d: normalize spectrum: %w", pass, err)
+		}
+		candidates, err := FindCandidates(spectrum, options.Candidates)
+		if err != nil {
+			return result, fmt.Errorf("pass %d: acquire candidates: %w", pass, err)
+		}
+		passStats.CandidatesAcquired = len(candidates)
+		if len(candidates) == 0 {
+			passStats.StopReason = "no spectral candidates"
+			result.Passes = append(result.Passes, passStats)
+			break
+		}
+
+		coarse, err := FindCoarseSync(spectrogram, candidates, options.Coarse)
+		if err != nil {
+			return result, fmt.Errorf("pass %d: coarse synchronization: %w", pass, err)
+		}
+		minSync := options.FirstPassMinSync
+		if pass > 0 {
+			minSync = options.LaterPassMinSync
+		}
+		ordered := make([]CoarseSync, 0, len(coarse))
+		for _, sync := range coarse {
+			if sync.Sync >= minSync {
+				ordered = append(ordered, sync)
+			}
+		}
+		passStats.CoarseAboveThreshold = len(ordered)
+		sort.SliceStable(ordered, func(i, j int) bool {
+			if ordered[i].Sync == ordered[j].Sync {
+				return ordered[i].Candidate.SignalToNoiseDB > ordered[j].Candidate.SignalToNoiseDB
+			}
+			return ordered[i].Sync > ordered[j].Sync
+		})
+		if len(ordered) > options.MaxFineCandidates {
+			ordered = ordered[:options.MaxFineCandidates]
+		}
+
+		fineSeen := make([]FineSync, 0, len(ordered))
+		for _, coarseSync := range ordered {
+			attempt := CandidateAttempt{
+				Pass:           pass,
+				CandidateIndex: coarseSync.CandidateIndex,
+				Candidate:      coarseSync.Candidate,
+				CoarseSync:     coarseSync.Sync,
+				Status:         "fine-sync-pending",
+			}
+			fine, fineErr := FindFineSync(working, coarseSync, options.Fine)
+			if fineErr != nil {
+				attempt.Status = "fine-sync-error"
+				attempt.Error = fineErr.Error()
+				result.Attempts = append(result.Attempts, attempt)
+				continue
+			}
+			attempt.FineSync = fine.Sync
+			attempt.StartSample = fine.StartSample
+			attempt.FrequencyOffsetHz = fine.FrequencyOffsetHz
+			attempt.DriftHz = fine.DriftHz
+			passStats.FineSynchronized++
+			if fine.Sync < minSync {
+				attempt.Status = "below-fine-sync-threshold"
+				result.Attempts = append(result.Attempts, attempt)
+				continue
+			}
+			if priorFine, duplicate := findDuplicateFineSync(fineSeen, fine, options); duplicate {
+				attempt.Status = "duplicate-hypothesis"
+				attempt.Error = fmt.Sprintf("same signal as an earlier candidate near %.3f Hz / sample %d", priorFine.FrequencyOffsetHz, priorFine.StartSample)
+				result.Attempts = append(result.Attempts, attempt)
+				continue
+			}
+			fineSeen = append(fineSeen, fine)
+
+			passStats.DecodeAttempts++
+			decoded, demodulated, blockSize, decodeErr := tryDecodeBlocks(working, fine, options)
+			if decodeErr != nil {
+				attempt.Status = "demod-or-fano-rejected"
+				attempt.Error = decodeErr.Error()
+				if blockSize != 0 {
+					attempt.BlockSize = blockSize
+				}
+				result.Attempts = append(result.Attempts, attempt)
+				continue
+			}
+
+			attempt.BlockSize = blockSize
+			attempt.FanoMetric = decoded.Metric
+			attempt.FanoCycles = decoded.Cycles
+			messageCopy := decoded.Message
+			attempt.Message = &messageCopy
+			if isDuplicateDecodedSignal(result.Messages, decoded.PayloadWord, fine, options) {
+				attempt.Status = "duplicate-message"
+				result.Attempts = append(result.Attempts, attempt)
+				continue
+			}
+			if len(result.Messages) >= options.MaxMessages {
+				attempt.Status = "message-limit"
+				result.Attempts = append(result.Attempts, attempt)
+				passStats.StopReason = "maximum message count reached"
+				break
+			}
+
+			signal := DecodedSignal{
+				Pass:            pass,
+				Candidate:       fine.Candidate,
+				Coarse:          coarseSync,
+				Fine:            fine,
+				Message:         decoded.Message,
+				PayloadWord:     decoded.PayloadWord,
+				BlockSize:       blockSize,
+				SoftSymbolRMS:   demodulated.RMS,
+				FanoMetric:      decoded.Metric,
+				FanoCycles:      decoded.Cycles,
+				FanoMaxProgress: decoded.MaxProgress,
+			}
+			if options.MaxPasses > 1 {
+				subtraction, subtractErr := SubtractDecodedSignal(working, fine, decoded.PayloadWord)
+				if subtractErr != nil {
+					signal.SubtractionError = subtractErr.Error()
+				} else {
+					signal.Subtraction = &subtraction
+					passStats.Subtracted++
+				}
+			}
+			result.Messages = append(result.Messages, signal)
+			passStats.Decoded++
+			attempt.Status = "decoded"
+			if len(result.Messages) >= options.MaxMessages {
+				passStats.StopReason = "maximum message count reached"
+			}
+			result.Attempts = append(result.Attempts, attempt)
+		}
+
+		if passStats.StopReason == "" {
+			switch {
+			case passStats.Decoded == 0:
+				passStats.StopReason = "no messages decoded"
+			case options.MaxPasses == 1:
+				passStats.StopReason = "single-pass mode"
+			case passStats.Subtracted == 0:
+				passStats.StopReason = "no signal could be subtracted"
+			}
+		}
+		result.Passes = append(result.Passes, passStats)
+
+		// wsprd skips the remaining subtraction passes if the first pass found
+		// no decodes. Later empty passes also cannot improve the residual.
+		if passStats.Decoded == 0 || passStats.Subtracted == 0 || len(result.Messages) >= options.MaxMessages {
+			break
+		}
+		if options.MaxPasses == 1 {
+			break
+		}
+	}
+
+	return result, nil
+}
+
+func normalizeDecoderOptions(options DecoderOptions) (DecoderOptions, error) {
+	defaults := DefaultDecoderOptions()
+	if isZeroCandidateOptions(options.Candidates) {
+		options.Candidates = defaults.Candidates
+	}
+	if options.Coarse == (CoarseSyncOptions{}) {
+		options.Coarse = defaults.Coarse
+	}
+	if options.Fine == (FineSyncOptions{}) {
+		options.Fine = defaults.Fine
+	}
+	if options.Fano == (FanoOptions{}) {
+		options.Fano = defaults.Fano
+	}
+	if len(options.BlockSizes) == 0 {
+		options.BlockSizes = append([]int(nil), defaults.BlockSizes...)
+	} else {
+		options.BlockSizes = append([]int(nil), options.BlockSizes...)
+	}
+	if options.SymbolFactor == 0 {
+		options.SymbolFactor = defaults.SymbolFactor
+	}
+	if options.MaxPasses == 0 {
+		options.MaxPasses = defaults.MaxPasses
+	}
+	if options.MaxFineCandidates == 0 {
+		options.MaxFineCandidates = defaults.MaxFineCandidates
+	}
+	if options.MaxMessages == 0 {
+		options.MaxMessages = defaults.MaxMessages
+	}
+	if options.FirstPassMinSync == 0 {
+		options.FirstPassMinSync = defaults.FirstPassMinSync
+	}
+	if options.LaterPassMinSync == 0 {
+		options.LaterPassMinSync = defaults.LaterPassMinSync
+	}
+	if options.DuplicateFrequencyHz == 0 {
+		options.DuplicateFrequencyHz = defaults.DuplicateFrequencyHz
+	}
+	if options.DuplicateStartSamples == 0 {
+		options.DuplicateStartSamples = defaults.DuplicateStartSamples
+	}
+
+	if options.MaxPasses < 1 || options.MaxPasses > 5 {
+		return DecoderOptions{}, errors.New("maximum decoder passes must be between 1 and 5")
+	}
+	if options.MaxFineCandidates < 1 || options.MaxFineCandidates > WSPR2MaximumAcquisitionCandidates {
+		return DecoderOptions{}, fmt.Errorf("maximum fine-sync candidates must be between 1 and %d", WSPR2MaximumAcquisitionCandidates)
+	}
+	if options.MaxMessages < 1 || options.MaxMessages > wsprdDefaultMaxMessages {
+		return DecoderOptions{}, fmt.Errorf("maximum decoded messages must be between 1 and %d", wsprdDefaultMaxMessages)
+	}
+	if !finite(options.FirstPassMinSync) || options.FirstPassMinSync < -1 || options.FirstPassMinSync > 1 ||
+		!finite(options.LaterPassMinSync) || options.LaterPassMinSync < -1 || options.LaterPassMinSync > 1 {
+		return DecoderOptions{}, errors.New("decoder sync thresholds must be finite values between -1 and 1")
+	}
+	if !finite(options.DuplicateFrequencyHz) || options.DuplicateFrequencyHz <= 0 || options.DuplicateFrequencyHz > 20 {
+		return DecoderOptions{}, errors.New("duplicate frequency tolerance must be greater than 0 and at most 20 Hz")
+	}
+	if options.DuplicateStartSamples < 1 || options.DuplicateStartSamples > wsprdSymbolSamples*10 {
+		return DecoderOptions{}, errors.New("duplicate start-sample tolerance must be between 1 and 1620")
+	}
+	if !finite(options.SymbolFactor) || options.SymbolFactor <= 0 || options.SymbolFactor > 10000 {
+		return DecoderOptions{}, errors.New("decoder symbol factor must be finite and between 0 and 10000")
+	}
+	seenBlocks := make(map[int]bool, len(options.BlockSizes))
+	for _, size := range options.BlockSizes {
+		if !validBlockSize(size) {
+			return DecoderOptions{}, fmt.Errorf("unsupported noncoherent block size %d", size)
+		}
+		if seenBlocks[size] {
+			return DecoderOptions{}, fmt.Errorf("duplicate noncoherent block size %d", size)
+		}
+		seenBlocks[size] = true
+	}
+	if _, err := normalizeFanoOptions(options.Fano); err != nil {
+		return DecoderOptions{}, fmt.Errorf("Fano options: %w", err)
+	}
+	if err := validateCandidateOptions(options.Candidates); err != nil {
+		return DecoderOptions{}, fmt.Errorf("candidate options: %w", err)
+	}
+	if options.Coarse.MaxDriftHz < 0 || options.Coarse.MaxDriftHz > 20 {
+		return DecoderOptions{}, errors.New("coarse maximum drift must be between 0 and 20 Hz")
+	}
+	if err := validateFineSyncOptions(options.Fine); err != nil {
+		return DecoderOptions{}, fmt.Errorf("fine-sync options: %w", err)
+	}
+	return options, nil
+}
+
+func isZeroCandidateOptions(options CandidateOptions) bool {
+	return options == (CandidateOptions{})
+}
+
+func averagePowerFromSpectrogram(spectrogram PowerSpectrogram) [wsprdSpectrumFFTSize]float64 {
+	var averaged [wsprdSpectrumFFTSize]float64
+	if !spectrogram.valid() {
+		return averaged
+	}
+	for bin := 0; bin < wsprdSpectrumFFTSize; bin++ {
+		var sum float32
+		for frame := 0; frame < spectrogram.frames; frame++ {
+			sum += spectrogram.power[bin*spectrogram.frames+frame]
+		}
+		averaged[bin] = float64(sum)
+	}
+	return averaged
+}
+
+func hasPositivePower(power [wsprdSpectrumFFTSize]float64) bool {
+	for _, value := range power {
+		if value > 0 && finite(value) {
+			return true
+		}
+	}
+	return false
+}
+
+func tryDecodeBlocks(baseband []complex64, fine FineSync, options DecoderOptions) (FanoResult, DemodulatedSymbols, int, error) {
+	var lastErr error
+	lastBlock := 0
+	for _, blockSize := range options.BlockSizes {
+		demodulated, err := NoncoherentSequenceDetection(baseband, fine, NoncoherentOptions{
+			BlockSize:    blockSize,
+			SymbolFactor: options.SymbolFactor,
+			BitMetric:    options.BitMetric,
+		})
+		if err != nil {
+			lastErr = fmt.Errorf("block size %d demodulation: %w", blockSize, err)
+			lastBlock = blockSize
+			continue
+		}
+		decoded, err := DecodeDemodulated(demodulated, options.Fano)
+		if err != nil {
+			lastErr = fmt.Errorf("block size %d Fano decode: %w", blockSize, err)
+			lastBlock = blockSize
+			continue
+		}
+		return decoded, demodulated, blockSize, nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no noncoherent demodulation block sizes were configured")
+	}
+	return FanoResult{}, DemodulatedSymbols{}, lastBlock, lastErr
+}
+
+func findDuplicateFineSync(existing []FineSync, candidate FineSync, options DecoderOptions) (FineSync, bool) {
+	for _, prior := range existing {
+		if absInt(prior.StartSample-candidate.StartSample) <= options.DuplicateStartSamples &&
+			math.Abs(prior.FrequencyOffsetHz-candidate.FrequencyOffsetHz) <= options.DuplicateFrequencyHz {
+			return prior, true
+		}
+	}
+	return FineSync{}, false
+}
+
+func isDuplicateDecodedSignal(existing []DecodedSignal, payload uint64, candidate FineSync, options DecoderOptions) bool {
+	for _, prior := range existing {
+		if prior.PayloadWord == payload &&
+			absInt(prior.Fine.StartSample-candidate.StartSample) <= options.DuplicateStartSamples &&
+			math.Abs(prior.Fine.FrequencyOffsetHz-candidate.FrequencyOffsetHz) <= options.DuplicateFrequencyHz {
+			return true
+		}
+	}
+	return false
+}
+
+func absInt(value int) int {
+	if value < 0 {
+		return -value
+	}
+	return value
+}
