@@ -59,7 +59,6 @@ type wsprdCandidateReport struct {
 	SoftSymbolRMS         float64                       `json:"soft_symbol_rms,omitempty"`
 	BlockTrials           []wsprd.BlockDecodeTrial      `json:"block_trials,omitempty"`
 	FineSyncAttempted     bool                          `json:"fine_sync_attempted"`
-	FanoMaxProgress       int                           `json:"fano_max_progress,omitempty"`
 	FECStatus             string                        `json:"fec_status"`
 	FECError              string                        `json:"fec_error,omitempty"`
 	FanoCompleted         bool                          `json:"fano_completed"`
