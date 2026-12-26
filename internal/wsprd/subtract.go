@@ -181,13 +181,31 @@ func SubtractDecodedSignal(baseband []complex64, sync FineSync, payloadWord uint
 
 func makeWSPRReference(channelSymbols []byte, frequency, drift float64) []complex64 {
 	reference := make([]complex64, wsprdSubtractSignalSamples)
-	const twoPi = 2 * math.Pi
-	dt := 1.0 / float64(WSPR2BasebandSampleRate)
-	df := float64(WSPR2BasebandSampleRate) / wsprdSubtractSymbolSamples
+
+	// These locals are float in wsprd.c. In particular, twopidt is rounded
+	// to float before it is multiplied by the per-symbol frequency term.
+	pi := float32(4 * math.Atan(1.0))
+	dt := float32(1.0 / float64(WSPR2BasebandSampleRate))
+	df := float32(float64(WSPR2BasebandSampleRate) / float64(wsprdSubtractSymbolSamples))
+	twopidt := float32(2.0 * float64(pi) * float64(dt))
+	f0 := float32(frequency)
+	drift0 := float32(drift)
+	nsym := float32(wsprdSubtractSymbols)
+
 	var phase float32
 	for symbol, channelSymbol := range channelSymbols {
-		carrier := frequency + (drift/2.0)*(float64(symbol)-float64(wsprdSubtractSymbols)/2.0)/(float64(wsprdSubtractSymbols)/2.0)
-		delta := float32(twoPi * dt * (carrier + (float64(channelSymbol)-1.5)*df))
+		symbolFloat := float32(symbol)
+		channelFloat := float32(channelSymbol)
+
+		// wsprd.c uses double literals in this expression, so the float
+		// operands are promoted to double and dphi is rounded on assignment.
+		halfSymbols := float64(nsym) / 2.0
+		driftTerm := (float64(drift0) / 2.0) *
+			(float64(symbolFloat)-halfSymbols) / halfSymbols
+		toneTerm := (float64(channelFloat) - 1.5) * float64(df)
+		delta := float32(float64(twopidt) *
+			(float64(f0) + driftTerm + toneTerm))
+
 		for sample := 0; sample < wsprdSubtractSymbolSamples; sample++ {
 			index := symbol*wsprdSubtractSymbolSamples + sample
 			reference[index] = complex(float32(math.Cos(float64(phase))), float32(math.Sin(float64(phase))))
@@ -200,9 +218,15 @@ func makeWSPRReference(channelSymbols []byte, frequency, drift float64) []comple
 func makeSubtractionFilter() ([]float32, []float32) {
 	weights := make([]float32, wsprdSubtractFilterSamples)
 	partialSums := make([]float32, wsprdSubtractFilterSamples)
+
+	// pi and the angle expression are float in wsprd.c; sin() receives the
+	// angle promoted to double and its result is assigned back to float.
+	pi := float32(4 * math.Atan(1.0))
+	denominator := float32(wsprdSubtractFilterSamples - 1)
 	var norm float32
 	for i := range weights {
-		weights[i] = float32(math.Sin(math.Pi * float64(i) / float64(wsprdSubtractFilterSamples-1)))
+		angle := float32(pi * float32(i) / denominator)
+		weights[i] = float32(math.Sin(float64(angle)))
 		norm += weights[i]
 	}
 	for i := range weights {

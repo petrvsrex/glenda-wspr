@@ -174,6 +174,13 @@ current upstream `wsprd.c`. It accepts a validated 50-bit payload and the fine
 frequency, drift, and start-sample estimate. The payload is re-encoded through
 the shared WSPR encoder to recover the exact 162 channel-tone symbols.
 
+The reference phase increment and low-pass window also preserve the
+float storage points in `subtract_signal2()`: `dt`, `df`, `pi`, and
+`twopidt` are stored as float before the promoted double expressions are
+assigned back to float; phase recurrence, filter weights, normalization, and
+partial sums remain float. Dedicated tests compare these paths with separate
+C-style reference calculations.
+
 The subtractor then:
 
 1. Builds the continuous-phase complex reference waveform at 375 samples/s,
