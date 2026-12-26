@@ -144,6 +144,7 @@ type DecodedSignal struct {
 type DecodePassStats struct {
 	Pass                 int     `json:"pass"`
 	CoarseMaxDriftHz     int     `json:"coarse_max_drift_hz"`
+	FineDriftRangeHz     float64 `json:"fine_drift_range_hz"`
 	MinSyncThreshold     float64 `json:"min_sync_threshold"`
 	CandidatesAcquired   int     `json:"candidates_acquired"`
 	FanoDecoded          int     `json:"fano_decoded"`
@@ -244,6 +245,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 		passStats := DecodePassStats{
 			Pass:             pass,
 			CoarseMaxDriftHz: passOptions.Coarse.MaxDriftHz,
+			FineDriftRangeHz: passOptions.Fine.DriftSearchRangeHz,
 			MinSyncThreshold: minSync,
 		}
 
