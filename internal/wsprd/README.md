@@ -150,3 +150,33 @@ The Fano algorithm originates with Phil Karn, KA9Q (1994), with minor
 modifications by Joe Taylor, K1JT, in WSJT-X. This Go implementation is based
 on the current official `lib/wsprd/fano.c`; the calibration table is based on
 `lib/wsprd/metric_tables.c`. Both are distributed under GPL-3.0-or-later.
+
+## Stage 6: coherent signal subtraction
+
+`SubtractDecodedSignal` ports the coherent `subtract_signal2()` routine from
+current upstream `wsprd.c`. It accepts a validated 50-bit payload and the fine
+frequency, drift, and start-sample estimate. The payload is re-encoded through
+the shared WSPR encoder to recover the exact 162 channel-tone symbols.
+
+The subtractor then:
+
+1. Builds the continuous-phase complex reference waveform at 375 samples/s,
+   including the per-symbol frequency-drift model.
+2. Multiplies the received baseband by the conjugate reference to estimate the
+   complex channel gain.
+3. Low-pass filters that gain with the upstream 360-sample normalized sine
+   window, including the leading/trailing edge normalization.
+4. Reconstructs and subtracts the coherent component in place.
+
+Negative start offsets and transmissions truncated by either recording edge
+are supported. The input is validated before any samples are modified. The
+returned energy figures are uncalibrated sums of squared complex sample
+magnitudes over the overlapping portion of the transmission.
+
+This stage implements one subtraction operation only. Candidate re-search,
+multiple decode passes, duplicate handling, and pass-level stopping conditions
+belong to the subsequent decoder orchestration stage.
+
+The implementation is based on `subtract_signal2()` in the current official
+WSJT-X source:
+https://github.com/WSJTX/wsjtx/blob/master/lib/wsprd/wsprd.c.
