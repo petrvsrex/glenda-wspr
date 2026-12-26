@@ -24,8 +24,9 @@ const (
 )
 
 var (
-	ErrFanoTimeout       = errors.New("wsprd Fano decoder timed out")
-	ErrFanoRMSBelowLimit = errors.New("soft-symbol RMS is below wsprd's acceptance threshold")
+	ErrFanoTimeout        = errors.New("wsprd Fano decoder timed out")
+	ErrFanoRMSBelowLimit  = errors.New("soft-symbol RMS is below wsprd's acceptance threshold")
+	ErrInvalidWSPRPayload = errors.New("Fano decoded an invalid WSPR payload")
 )
 
 // FanoOptions controls the WSPR Fano sequential decoder. Zero-valued fields
@@ -122,7 +123,11 @@ func DecodeSoftSymbols(interleaved []uint8, options FanoOptions) (FanoResult, er
 	message, err := wspr.UnpackWord(word)
 	result.PayloadWord = word
 	if err != nil {
-		return result, fmt.Errorf("Fano decoded an invalid WSPR payload: %w", err)
+		// wsprd stops the current block/jitter search as soon as Fano succeeds;
+		// its later unpk_ sanity checks decide whether the message is printable.
+		// Keep that distinction so an invalid payload is not mistaken for a
+		// failed Fano attempt that should try another timing offset.
+		return result, fmt.Errorf("%w: %v", ErrInvalidWSPRPayload, err)
 	}
 	result.Message = message
 	return result, nil
