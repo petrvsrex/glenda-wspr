@@ -103,6 +103,7 @@ type CandidateAttempt struct {
 	FineSearchApplied  bool                 `json:"fine_search_applied"`
 	FineSync           float64              `json:"fine_sync,omitempty"`
 	StartSample        int                  `json:"start_sample,omitempty"`
+	SelectedJitterSamples int               `json:"selected_jitter_samples,omitempty"`
 	FrequencyOffsetHz  float64              `json:"frequency_offset_hz,omitempty"`
 	DriftHz            float64              `json:"drift_hz,omitempty"`
 	BlockSize          int                  `json:"block_size,omitempty"`
@@ -126,6 +127,7 @@ type DecodedSignal struct {
 	Candidate        Candidate               `json:"candidate"`
 	Coarse           CoarseSync              `json:"coarse"`
 	Fine             FineSync                `json:"fine"`
+	SelectedJitterSamples int                `json:"selected_jitter_samples"`
 	Message          wspr.DecodedMessage     `json:"message"`
 	PayloadWord      uint64                  `json:"payload_word"`
 	BlockSize        int                     `json:"block_size"`
@@ -349,7 +351,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			fineSeen = append(fineSeen, fine)
 
 			passStats.DecodeAttempts++
-			decoded, demodulated, blockSize, decodeFine, blockTrials, decodeErr := tryDecodeBlocks(working, fine, options, pass)
+			decoded, demodulated, blockSize, decodeJitter, blockTrials, decodeErr := tryDecodeBlocks(working, fine, options, pass)
 			attempt.BlockTrials = blockTrials
 			passStats.BlockDecodeTrials += len(blockTrials)
 			for _, trial := range blockTrials {
@@ -379,7 +381,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				continue
 			}
 			attempt.BlockSize = blockSize
-			attempt.StartSample = decodeFine.StartSample
+			attempt.SelectedJitterSamples = decodeJitter
 			attempt.SoftSymbolRMS = demodulated.RMS
 			attempt.FanoCompleted = true
 			attempt.FanoMetric = decoded.Metric
@@ -393,9 +395,10 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 				Pass:            pass,
 				Candidate:       fine.Candidate,
 				Coarse:          coarseSync,
-				Fine:            decodeFine,
-				Message:         decoded.Message,
-				PayloadWord:     decoded.PayloadWord,
+				Fine:                    fine,
+				SelectedJitterSamples: decodeJitter,
+				Message:                 decoded.Message,
+				PayloadWord:             decoded.PayloadWord,
 				BlockSize:       blockSize,
 				SoftSymbolRMS:   demodulated.RMS,
 				FanoMetric:      decoded.Metric,
@@ -406,7 +409,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			// rows. Preserve that order so a duplicate decode can still expose a
 			// weaker signal on the next pass.
 			if options.MaxPasses > 1 {
-				subtraction, subtractErr := SubtractDecodedSignal(working, decodeFine, decoded.PayloadWord)
+				subtraction, subtractErr := SubtractDecodedSignal(working, fine, decoded.PayloadWord)
 				if subtractErr != nil {
 					signal.SubtractionError = subtractErr.Error()
 					attempt.SubtractionError = subtractErr.Error()
@@ -416,7 +419,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 					passStats.Subtracted++
 				}
 			}
-			if isDuplicateDecodedSignal(result.Messages, decoded.Message, decodeFine) {
+			if isDuplicateDecodedSignal(result.Messages, decoded.Message, fine) {
 				attempt.Status = "duplicate-message"
 				result.Attempts = append(result.Attempts, attempt)
 				continue
@@ -633,12 +636,11 @@ func defaultJitterOffsets() []int {
 	return offsets
 }
 
-func tryDecodeBlocks(baseband []complex64, fine FineSync, options DecoderOptions, pass int) (FanoResult, DemodulatedSymbols, int, FineSync, []BlockDecodeTrial, error) {
+func tryDecodeBlocks(baseband []complex64, fine FineSync, options DecoderOptions, pass int) (FanoResult, DemodulatedSymbols, int, int, []BlockDecodeTrial, error) {
 	var lastErr error
 	var lastResult FanoResult
 	var lastDemodulated DemodulatedSymbols
 	lastBlock := 0
-	lastFine := fine
 	plan := decodeBlockPlan(pass, options)
 	trials := make([]BlockDecodeTrial, 0, len(plan)*len(options.JitterOffsets))
 	for _, block := range plan {
@@ -662,7 +664,6 @@ func tryDecodeBlocks(baseband []complex64, fine FineSync, options DecoderOptions
 				trials = append(trials, trial)
 				lastErr = fmt.Errorf("block size %d jitter %+d demodulation: %w", block.BlockSize, jitter, err)
 				lastBlock = block.BlockSize
-				lastFine = jitteredFine
 				continue
 			}
 
@@ -675,7 +676,7 @@ func tryDecodeBlocks(baseband []complex64, fine FineSync, options DecoderOptions
 			if decodeErr == nil {
 				trial.Status = "decoded"
 				trials = append(trials, trial)
-				return decoded, demodulated, block.BlockSize, jitteredFine, trials, nil
+				return decoded, demodulated, block.BlockSize, jitter, trials, nil
 			}
 			switch {
 			case errors.Is(decodeErr, ErrFanoRMSBelowLimit):
@@ -691,13 +692,12 @@ func tryDecodeBlocks(baseband []complex64, fine FineSync, options DecoderOptions
 			lastResult = decoded
 			lastDemodulated = demodulated
 			lastBlock = block.BlockSize
-			lastFine = jitteredFine
 		}
 	}
 	if lastErr == nil {
 		lastErr = errors.New("no noncoherent demodulation block/jitter trials were configured")
 	}
-	return lastResult, lastDemodulated, lastBlock, lastFine, trials, lastErr
+	return lastResult, lastDemodulated, lastBlock, 0, trials, lastErr
 }
 
 func findDuplicateFineSync(existing []FineSync, candidate FineSync, options DecoderOptions) (FineSync, bool) {
