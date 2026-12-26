@@ -21,6 +21,11 @@ const (
 	wsprdDeepPassMinSync           = 0.10
 	wsprdFineDuplicateFrequencyHz  = 0.05
 	wsprdFineDuplicateStartSamples = 16
+
+	// Capture raw demodulated soft symbols around the missing 170821_1734
+	// signals. Frequencies are relative to the 1500 Hz channel centre.
+	wsprdSoftSymbolCaptureMinFrequencyHz = -12.0
+	wsprdSoftSymbolCaptureMaxFrequencyHz = 0.0
 )
 
 // DecoderOptions configures the complete WSPR-2 receive path. Zero-valued
@@ -79,12 +84,24 @@ type BlockDecodeTrial struct {
 	BlockSize       int     `json:"block_size"`
 	BitMetric       bool    `json:"bit_metric"`
 	RMS             float64 `json:"soft_symbol_rms,omitempty"`
+	SoftSymbols     []uint8 `json:"soft_symbols,omitempty"`
 	FanoCompleted   bool    `json:"fano_completed"`
 	FanoMetric      int     `json:"fano_path_metric,omitempty"`
 	FanoCycles      uint32  `json:"fano_cycles,omitempty"`
 	FanoMaxProgress int     `json:"fano_max_progress,omitempty"`
 	Status          string  `json:"status"`
 	Error           string  `json:"error,omitempty"`
+}
+
+// captureWSPRSoftSymbols returns a copy of the pre-deinterleaved soft bytes for
+// the diagnostic frequency window. These are the exact bytes subsequently
+// passed into the WSPR deinterleaver and Fano decoder.
+func captureWSPRSoftSymbols(frequencyOffsetHz float64, values [wsprdSymbolCount]uint8) []uint8 {
+	if frequencyOffsetHz < wsprdSoftSymbolCaptureMinFrequencyHz ||
+		frequencyOffsetHz > wsprdSoftSymbolCaptureMaxFrequencyHz {
+		return nil
+	}
+	return append([]uint8(nil), values[:]...)
 }
 
 // CandidateAttempt records the outcome of processing one acquired spectral
@@ -744,6 +761,7 @@ func tryDecodeBlocks(baseband []complex64, fine FineSync, options DecoderOptions
 				continue
 			}
 
+			trial.SoftSymbols = captureWSPRSoftSymbols(fine.FrequencyOffsetHz, demodulated.Values)
 			decoded, decodeErr := DecodeDemodulated(demodulated, options.Fano)
 			trial.RMS = demodulated.RMS
 			trial.FanoMetric = decoded.Metric
