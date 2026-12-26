@@ -35,6 +35,10 @@ if [ -n "${WSPR_BENCH_MAX_CANDIDATES:-}" ]; then
     set -- "$@" --max-candidates "$WSPR_BENCH_MAX_CANDIDATES"
 fi
 
+if [ -n "${WSPR_BENCH_INDEPENDENT_REFERENCE_DIR:-}" ]; then
+    set -- "$@" --independent-reference-dir "$WSPR_BENCH_INDEPENDENT_REFERENCE_DIR"
+fi
+
 if [ -n "${WSPR_BENCH_OUTPUT:-}" ]; then
     set -- "$@" --output "$WSPR_BENCH_OUTPUT"
 fi
