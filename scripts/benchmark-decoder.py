@@ -121,7 +121,15 @@ def _lookup3_final(a, b, c):
 def wspr_callsign_hash15(callsign):
     """Return WSPR Type 3's 15-bit lookup3 hash, or None for unknown calls."""
     call = str(callsign or "").strip().upper()
-    if not call or call.startswith("<") or len(call) < 3 or len(call) > 12:
+    # WSJT-X encloses some resolved Type 3 callsigns in angle brackets.
+    # The brackets are display notation, not part of the hashed callsign.
+    # Keep unresolved placeholders such as "<...>" unconfirmable: the
+    # character validation below rejects their punctuation after unwrapping.
+    if call.startswith("<") or call.endswith(">"):
+        if len(call) < 3 or not (call.startswith("<") and call.endswith(">")):
+            return None
+        call = call[1:-1]
+    if not call or len(call) < 3 or len(call) > 12:
         return None
     if any(not (char.isascii() and (char.isalnum() or char == "/")) for char in call):
         return None
