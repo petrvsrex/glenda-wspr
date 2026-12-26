@@ -37,6 +37,29 @@ func TestDecodeWSPR2FindsSingleEncodedSignal(t *testing.T) {
 	if got.Messages[0].Subtraction != nil {
 		t.Error("single-pass mode must not subtract decoded signals")
 	}
+	var decodedAttempt *CandidateAttempt
+	for index := range got.Attempts {
+		if got.Attempts[index].Status == "decoded" {
+			decodedAttempt = &got.Attempts[index]
+			break
+		}
+	}
+	if decodedAttempt == nil {
+		t.Fatalf("no successful candidate attempt recorded: %+v", got.Attempts)
+	}
+	if !decodedAttempt.FineSyncAttempted || decodedAttempt.FineSearchApplied != got.Messages[0].Fine.FineSearchApplied {
+		t.Errorf("fine-sync diagnostics do not match decoded signal: %+v", decodedAttempt)
+	}
+	if len(decodedAttempt.BlockTrials) != 1 || decodedAttempt.BlockTrials[0].Status != "decoded" {
+		t.Fatalf("expected one successful block trial, got %+v", decodedAttempt.BlockTrials)
+	}
+	trial := decodedAttempt.BlockTrials[0]
+	if trial.BlockSize != got.Messages[0].BlockSize || trial.RMS <= 0 || !trial.FanoCompleted {
+		t.Errorf("incomplete successful block diagnostics: %+v", trial)
+	}
+	if trial.FanoCycles == 0 || trial.FanoMaxProgress != 81 {
+		t.Errorf("unexpected Fano completion diagnostics: %+v", trial)
+	}
 	if len(got.Passes) != 1 || got.Passes[0].Decoded != 1 {
 		t.Errorf("unexpected pass statistics: %+v", got.Passes)
 	}
