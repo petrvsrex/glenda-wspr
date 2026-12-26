@@ -328,6 +328,17 @@ def run_one(
         "reference_missed": len(missed_reference),
         "glenda_unmatched": len(unmatched_glenda),
         "elapsed_seconds": elapsed_seconds,
+        "decoder_config": {
+            "max_candidates": report.get("max_candidates"),
+            "max_fine_candidates": report.get("max_fine_candidates"),
+            "max_passes": report.get("max_passes"),
+            "wideband": report.get("wideband"),
+            "more_candidates": report.get("more_candidates"),
+            "block_sizes": report.get("block_sizes"),
+            "jitter_offsets": report.get("jitter_offsets"),
+            "symbol_factor": report.get("symbol_factor"),
+            "bit_metric": report.get("bit_metric"),
+        },
         "matches": matches,
         "missed_reference": missed_reference,
         "unmatched_glenda": unmatched_glenda,
@@ -390,6 +401,18 @@ def summarize_run(max_candidates, results, skipped, decoder="legacy"):
                 attempt_status_counts[attempt_status] = attempt_status_counts.get(attempt_status, 0) + 1
     totals["classification_counts"] = classification_counts
     totals["attempt_status_counts"] = dict(sorted(attempt_status_counts.items()))
+
+    # Retain the actual decoder configuration, not just the requested
+    # fine-sync shortlist limit. This makes quick-mode and narrowed runs
+    # visible when benchmark JSON files are compared later.
+    configuration_keys = {}
+    for result in results:
+        config = result.get("decoder_config", {})
+        key = json.dumps(config, sort_keys=True)
+        configuration_keys[key] = config
+    totals["decoder_configurations"] = [
+        configuration_keys[key] for key in sorted(configuration_keys)
+    ]
 
     # Summarize the upstream-style block/jitter search as well as payload
     # coverage. These counts make it possible to spot a quick-mode run or a
