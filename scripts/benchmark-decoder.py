@@ -70,6 +70,90 @@ def read_glenda_messages(report):
     return messages
 
 
+def _u32(value):
+    return value & 0xFFFFFFFF
+
+
+def _rotate_left32(value, count):
+    return _u32((value << count) | (value >> (32 - count)))
+
+
+def _lookup3_mix(a, b, c):
+    a = _u32(a - c)
+    a ^= _rotate_left32(c, 4)
+    c = _u32(c + b)
+    b = _u32(b - a)
+    b ^= _rotate_left32(a, 6)
+    a = _u32(a + c)
+    c = _u32(c - b)
+    c ^= _rotate_left32(b, 8)
+    b = _u32(b + a)
+    a = _u32(a - c)
+    a ^= _rotate_left32(c, 16)
+    c = _u32(c + b)
+    b = _u32(b - a)
+    b ^= _rotate_left32(a, 19)
+    a = _u32(a + c)
+    c = _u32(c - b)
+    c ^= _rotate_left32(b, 4)
+    b = _u32(b + a)
+    return a, b, c
+
+
+def _lookup3_final(a, b, c):
+    c ^= b
+    c = _u32(c - _rotate_left32(b, 14))
+    a ^= c
+    a = _u32(a - _rotate_left32(c, 11))
+    b ^= a
+    b = _u32(b - _rotate_left32(a, 25))
+    c ^= b
+    c = _u32(c - _rotate_left32(b, 16))
+    a ^= c
+    a = _u32(a - _rotate_left32(c, 4))
+    b ^= a
+    b = _u32(b - _rotate_left32(a, 14))
+    c ^= b
+    c = _u32(c - _rotate_left32(b, 24))
+    return a, b, c
+
+
+def wspr_callsign_hash15(callsign):
+    """Return WSPR Type 3's 15-bit lookup3 hash, or None for unknown calls."""
+    call = str(callsign or "").strip().upper()
+    if not call or call.startswith("<") or len(call) < 3 or len(call) > 12:
+        return None
+    if any(not (char.isascii() and (char.isalnum() or char == "/")) for char in call):
+        return None
+    if call.count("/") > 1 or call.startswith("/") or call.endswith("/"):
+        return None
+
+    key = call.encode("ascii")
+    length = len(key)
+    a = _u32(0xDEADBEEF + length + 146)
+    b = a
+    c = a
+    offset = 0
+    while length - offset > 12:
+        a = _u32(a + int.from_bytes(key[offset:offset + 4], "little"))
+        b = _u32(b + int.from_bytes(key[offset + 4:offset + 8], "little"))
+        c = _u32(c + int.from_bytes(key[offset + 8:offset + 12], "little"))
+        a, b, c = _lookup3_mix(a, b, c)
+        offset += 12
+
+    remaining = length - offset
+    if remaining == 0:
+        return c & 0x7FFF
+    for index in range(min(remaining, 4)):
+        a = _u32(a + (key[offset + index] << (8 * index)))
+    for index in range(4, min(remaining, 8)):
+        b = _u32(b + (key[offset + index] << (8 * (index - 4))))
+    for index in range(8, remaining):
+        c = _u32(c + (key[offset + index] << (8 * (index - 8))))
+    _, _, c = _lookup3_final(a, b, c)
+    return c & 0x7FFF
+
+
 def matches_reference(candidate, reference, frequency_tolerance_hz):
     message = candidate["message"]
     if int(message.get("type", 0)) != reference["type"]:
@@ -85,10 +169,19 @@ def matches_reference(candidate, reference, frequency_tolerance_hz):
         )
     if reference["type"] == 2:
         return message.get("callsign", "").strip().upper() == reference["callsign"].strip("<>").upper()
-    # Type 3 transmits a 15-bit callsign hash. WSJT-X's reference log may show
-    # an unknown-hash marker or a learned callsign; compare locator, power and
-    # measured audio frequency rather than inventing a hash mapping.
-    return message.get("locator", "").upper() == reference["locator"].upper()
+
+    # Type 3 carries only a 15-bit callsign hash in the payload. A reference
+    # row with an unresolved "<...>" callsign cannot confirm that hash.
+    expected_hash = wspr_callsign_hash15(reference.get("callsign"))
+    try:
+        actual_hash = int(message.get("call_hash_15"))
+    except (TypeError, ValueError):
+        return False
+    return (
+        expected_hash is not None
+        and actual_hash == expected_hash
+        and message.get("locator", "").upper() == reference["locator"].upper()
+    )
 
 
 def compare_records(reference_records, glenda_records, frequency_tolerance_hz):
@@ -167,6 +260,7 @@ def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, 
     for candidate in all_candidates:
         match = match_by_index.get(candidate.get("index"))
         if match is not None:
+            candidate["classification"] = "reference_matched"
             candidate["reference_status"] = "matched"
             candidate["reference_match"] = {
                 "callsign": match["callsign"],
@@ -174,9 +268,14 @@ def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, 
                 "power_dbm": match["power_dbm"],
                 "frequency_delta_hz": match["frequency_delta_hz"],
             }
-        elif candidate.get("message"):
+        elif candidate.get("fec_status") == "duplicate":
+            candidate["classification"] = "duplicate_suppressed"
+            candidate["reference_status"] = "duplicate"
+        elif candidate.get("message") and candidate.get("fec_status") == "unconfirmed":
+            candidate["classification"] = "extra_unique_unverified"
             candidate["reference_status"] = "unmatched"
         else:
+            candidate["classification"] = "not_decoded"
             candidate["reference_status"] = "not_decoded"
 
     return {
@@ -231,6 +330,21 @@ def summarize_run(max_candidates, results, skipped, decoder="legacy"):
         "glenda_unmatched": sum(item["glenda_unmatched"] for item in results),
         "elapsed_seconds": sum(item["elapsed_seconds"] for item in results),
     }
+    classification_counts = {
+        "reference_matched": 0,
+        "extra_unique_unverified": 0,
+        "extra_independently_confirmed": 0,
+        "verified_false": 0,
+        "duplicate_suppressed": 0,
+        "not_decoded": 0,
+    }
+    for result in results:
+        for candidate in result["candidate_measurements"]:
+            classification = candidate.get("classification", "not_decoded")
+            if classification in classification_counts:
+                classification_counts[classification] += 1
+    totals["classification_counts"] = classification_counts
+
     candidate_scores = [
         candidate["quality_score"]
         for result in results
@@ -383,7 +497,8 @@ def main(argv=None):
                     comparison["baseline_limit"], comparison["additional_confirmed_matches"],
                     comparison["additional_valid_payloads"], comparison["additional_elapsed_seconds"],
                 ))
-    print("Glenda-unmatched means 'not found in the WSJT-X log'; it is not automatically a false positive.")
+    print("Unmatched valid payloads are extra_unique_unverified, not false positives.")
+    print("extra_independently_confirmed and verified_false require separate evidence and are not inferred.")
     print("candidate_measurements contains every decoder attempt represented in the CLI report.")
 
     if args.output:
