@@ -128,7 +128,7 @@ def compare_records(reference_records, glenda_records, frequency_tolerance_hz):
     return matches, missed_reference, unmatched_glenda
 
 
-def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, max_candidates, decoder="legacy")
+def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, max_candidates, decoder="legacy"):
     if decoder == "legacy":
         command = [
             str(glenda_binary), "decode", "-input", str(wav_path), "-decoder", "legacy",
