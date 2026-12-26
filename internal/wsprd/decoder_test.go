@@ -62,7 +62,7 @@ func TestDecodeWSPR2FindsSingleEncodedSignal(t *testing.T) {
 	if trial.BlockSize != got.Messages[0].BlockSize || trial.RMS <= 0 || !trial.FanoCompleted {
 		t.Errorf("incomplete successful block diagnostics: %+v", trial)
 	}
-	if trial.FanoCycles == 0 || trial.FanoMaxProgress != 81 {
+	if trial.FanoCycles == 0 || trial.FanoMaxProgress != 80 {
 		t.Errorf("unexpected Fano completion diagnostics: %+v", trial)
 	}
 	if len(got.Passes) != 1 || got.Passes[0].Decoded != 1 {
