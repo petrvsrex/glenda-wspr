@@ -149,7 +149,7 @@ func buildWSPRDecoderReport(filename string, options wsprd.DecoderOptions) (wspr
 	}
 
 	for index, attempt := range result.Attempts {
-		fineWasAttempted := attempt.Status != "fine-sync-error" && attempt.Status != "fine-sync-pending"
+		fineWasAttempted := attempt.FineSyncAttempted && attempt.Status != "fine-sync-error"
 		frequencyOffset := attempt.Candidate.FrequencyOffsetHz
 		startSample := 0
 		drift := 0.0
@@ -178,8 +178,8 @@ func buildWSPRDecoderReport(filename string, options wsprd.DecoderOptions) (wspr
 		}
 		var fanoMetric *int
 		var fanoPerBit *float64
-		fanoCompleted := attempt.FanoCycles > 0
-		if fanoCompleted {
+		fanoCompleted := attempt.FanoCompleted
+		if attempt.FanoCycles > 0 {
 			metric := attempt.FanoMetric
 			perBit := float64(metric) / 81.0
 			fanoMetric = &metric
@@ -209,7 +209,7 @@ func buildWSPRDecoderReport(filename string, options wsprd.DecoderOptions) (wspr
 			FrequencyShiftHz:      frequencyOffset - attempt.Candidate.FrequencyOffsetHz,
 			DriftHz:               drift,
 			Refined:               fineWasAttempted,
-			FineSearchApplied:     fineWasAttempted,
+			FineSearchApplied:     attempt.FineSearchApplied,
 			FineSyncScore:         fineScore,
 			CoarseSyncScore:       attempt.CoarseSync,
 			BlockSize:             attempt.BlockSize,
