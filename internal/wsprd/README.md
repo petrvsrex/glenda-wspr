@@ -191,11 +191,12 @@ mono, 16-bit PCM RIFF/WAVE recording.
 
 Each pass recalculates the spectrogram and averaged spectrum from the current
 residual, normalizes it, acquires up to the upstream 200 spectral candidates,
-and evaluates coarse synchronization. Candidates are ranked by coarse sync;
-only the best 24 per pass receive fine synchronization by default. This extra
-fine-sync cap is a Glenda resource bound, not an upstream wsprd limit. The
-fine-grid refinement gate defaults to 0.10; the post-refinement candidate
-threshold is 0.12 on passes 1 and 2, and 0.10 on the deep third pass.
+and evaluates coarse synchronization. The acquired candidates retain the
+upstream SNR-descending order. If Glenda's smaller fine-sync resource cap is
+active, it selects the strongest coarse-sync hypotheses instead; the default
+cap is 24 and is not an upstream wsprd limit. The fine-grid refinement gate
+defaults to 0.10; the post-refinement candidate threshold is 0.12 on passes 1
+and 2, and 0.10 on the deep third pass.
 
 The first two passes use one-symbol noncoherent detection. The third pass
 disables coarse and local drift refinement and tries block sizes 1, 2 and 3,
@@ -225,7 +226,9 @@ reference comparison remains the benchmark's job. The 24-candidate fine-sync
 bound remains an explicit Glenda resource limit; it is not present in upstream
 wsprd. Use `DefaultDecoderOptions` before overriding individual values.
 
-This orchestration now follows the upstream three-pass, jitter and block-plan
-structure. Candidate acquisition caps and some duplicate/reporting behavior
-remain Glenda-specific, so a successful benchmark improves confidence but does
-not by itself prove full behavioral parity with WSJT-X.
+This orchestration now follows the upstream three-pass, jitter, block-plan
+and refined-candidate ordering structure. Candidate acquisition and reporting
+still have Glenda-specific elements. In particular, the Type 3 callsign-hash
+table/unpack validation and the optional OSD path are not yet a complete Go
+port of the upstream path. A successful benchmark therefore improves confidence
+but does not by itself prove full behavioral parity with WSJT-X.
