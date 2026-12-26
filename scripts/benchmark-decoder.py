@@ -302,7 +302,10 @@ def run_one(
                 "power_dbm": independent_match["power_dbm"],
                 "frequency_delta_hz": independent_match["frequency_delta_hz"],
             }
-        elif candidate.get("fec_status") == "duplicate":
+        elif (
+            candidate.get("fec_status") == "duplicate"
+            or candidate.get("attempt_status") in ("duplicate-message", "duplicate-hypothesis")
+        ):
             candidate["classification"] = "duplicate_suppressed"
             candidate["reference_status"] = "duplicate"
         elif candidate.get("message") and candidate.get("fec_status") == "unconfirmed":
@@ -375,12 +378,17 @@ def summarize_run(max_candidates, results, skipped, decoder="legacy"):
         "duplicate_suppressed": 0,
         "not_decoded": 0,
     }
+    attempt_status_counts = {}
     for result in results:
         for candidate in result["candidate_measurements"]:
             classification = candidate.get("classification", "not_decoded")
             if classification in classification_counts:
                 classification_counts[classification] += 1
+            attempt_status = candidate.get("attempt_status")
+            if attempt_status:
+                attempt_status_counts[attempt_status] = attempt_status_counts.get(attempt_status, 0) + 1
     totals["classification_counts"] = classification_counts
+    totals["attempt_status_counts"] = dict(sorted(attempt_status_counts.items()))
 
     candidate_scores = [
         candidate["quality_score"]
