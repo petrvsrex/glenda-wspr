@@ -221,7 +221,15 @@ def compare_records(reference_records, glenda_records, frequency_tolerance_hz):
     return matches, missed_reference, unmatched_glenda
 
 
-def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, max_candidates, decoder="legacy"):
+def run_one(
+    glenda_binary,
+    wav_path,
+    reference_records,
+    frequency_tolerance_hz,
+    max_candidates,
+    decoder="legacy",
+    independent_reference_records=None,
+):
     if decoder == "legacy":
         command = [
             str(glenda_binary), "decode", "-input", str(wav_path), "-decoder", "legacy",
@@ -253,12 +261,29 @@ def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, 
     matches, missed_reference, unmatched_glenda = compare_records(
         reference_records, glenda_records, frequency_tolerance_hz
     )
+    primary_matched_indices = {
+        item["glenda_candidate_index"] for item in matches
+    }
+
+    independent_reference_records = independent_reference_records or []
+    independent_candidates = [
+        item for item in glenda_records
+        if item.get("index") not in primary_matched_indices
+    ]
+    independent_matches, _, _ = compare_records(
+        independent_reference_records, independent_candidates, frequency_tolerance_hz
+    )
 
     match_by_index = {
         item["glenda_candidate_index"]: item for item in matches
     }
+    independent_match_by_index = {
+        item["glenda_candidate_index"]: item for item in independent_matches
+    }
     for candidate in all_candidates:
-        match = match_by_index.get(candidate.get("index"))
+        candidate_index = candidate.get("index")
+        match = match_by_index.get(candidate_index)
+        independent_match = independent_match_by_index.get(candidate_index)
         if match is not None:
             candidate["classification"] = "reference_matched"
             candidate["reference_status"] = "matched"
@@ -267,6 +292,15 @@ def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, 
                 "locator": match["locator"],
                 "power_dbm": match["power_dbm"],
                 "frequency_delta_hz": match["frequency_delta_hz"],
+            }
+        elif independent_match is not None:
+            candidate["classification"] = "extra_independently_confirmed"
+            candidate["reference_status"] = "independently_confirmed"
+            candidate["independent_reference_match"] = {
+                "callsign": independent_match["callsign"],
+                "locator": independent_match["locator"],
+                "power_dbm": independent_match["power_dbm"],
+                "frequency_delta_hz": independent_match["frequency_delta_hz"],
             }
         elif candidate.get("fec_status") == "duplicate":
             candidate["classification"] = "duplicate_suppressed"
@@ -282,10 +316,12 @@ def run_one(glenda_binary, wav_path, reference_records, frequency_tolerance_hz, 
         "decoder": decoder,
         "file": wav_path.name,
         "reference_count": len(reference_records),
+        "independent_reference_count": len(independent_reference_records),
         "candidate_count": report.get("candidate_count", len(all_candidates)),
         "refined_candidates": report.get("refined_candidates", 0),
         "glenda_valid_payloads": len(glenda_records),
         "matched": len(matches),
+        "independently_confirmed": len(independent_matches),
         "reference_missed": len(missed_reference),
         "glenda_unmatched": len(unmatched_glenda),
         "elapsed_seconds": elapsed_seconds,
@@ -328,6 +364,7 @@ def summarize_run(max_candidates, results, skipped, decoder="legacy"):
         "confirmed_matches": sum(item["matched"] for item in results),
         "reference_missed": sum(item["reference_missed"] for item in results),
         "glenda_unmatched": sum(item["glenda_unmatched"] for item in results),
+        "independently_confirmed": sum(item.get("independently_confirmed", 0) for item in results),
         "elapsed_seconds": sum(item["elapsed_seconds"] for item in results),
     }
     classification_counts = {
@@ -375,7 +412,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--glenda", default="./glenda-wspr", help="path to glenda-wspr executable")
     parser.add_argument("--wav-dir", default="testwavs", help="directory containing local WAV recordings")
-    parser.add_argument("--reference-dir", default="testdata/reference", help="directory containing wsprd .txt logs")
+    parser.add_argument("--reference-dir", default="testdata/reference", help="directory containing primary wsprd .txt logs")
+    parser.add_argument(
+        "--independent-reference-dir",
+        help="optional directory of independent receiver .txt logs, named to match the WAV files",
+    )
     parser.add_argument("--dial-mhz", type=float, default=14.0956, help="wsprd dial frequency in MHz")
     parser.add_argument("--frequency-tolerance-hz", type=float, default=5.0, help="allowed audio-frequency difference")
     parser.add_argument(
@@ -403,12 +444,18 @@ def main(argv=None):
     glenda_binary = Path(args.glenda).expanduser().resolve()
     wav_dir = Path(args.wav_dir).expanduser().resolve()
     reference_dir = Path(args.reference_dir).expanduser().resolve()
+    independent_reference_dir = (
+        Path(args.independent_reference_dir).expanduser().resolve()
+        if args.independent_reference_dir else None
+    )
     if not glenda_binary.is_file() or not os.access(str(glenda_binary), os.X_OK):
         parser.error("Glenda executable not found or not executable: {}".format(glenda_binary))
     if not wav_dir.is_dir():
         parser.error("WAV directory not found: {}".format(wav_dir))
     if not reference_dir.is_dir():
         parser.error("reference directory not found: {}".format(reference_dir))
+    if independent_reference_dir is not None and not independent_reference_dir.is_dir():
+        parser.error("independent reference directory not found: {}".format(independent_reference_dir))
     if not math.isfinite(args.dial_mhz) or args.dial_mhz <= 0:
         parser.error("--dial-mhz must be a positive finite number")
     if not math.isfinite(args.frequency_tolerance_hz) or args.frequency_tolerance_hz <= 0:
@@ -426,7 +473,12 @@ def main(argv=None):
             skipped.append(wav_path.name)
             continue
         reference_records = parse_reference_file(reference_path, args.dial_mhz)
-        benchmark_inputs.append((wav_path, reference_records))
+        independent_reference_records = []
+        if independent_reference_dir is not None:
+            independent_path = independent_reference_dir / (wav_path.stem + ".txt")
+            if independent_path.is_file():
+                independent_reference_records = parse_reference_file(independent_path, args.dial_mhz)
+        benchmark_inputs.append((wav_path, reference_records, independent_reference_records))
 
     decoder_names = ["legacy", "wsprd"] if args.decoder == "both" else [args.decoder]
     decoder_runs = {}
@@ -435,10 +487,11 @@ def main(argv=None):
         baseline = None
         for max_candidates in candidate_limits:
             results = []
-            for index, (wav_path, reference_records) in enumerate(benchmark_inputs, 1):
+            for index, (wav_path, reference_records, independent_reference_records) in enumerate(benchmark_inputs, 1):
                 result = run_one(
                     glenda_binary, wav_path, reference_records,
                     args.frequency_tolerance_hz, max_candidates, decoder_name,
+                    independent_reference_records,
                 )
                 results.append(result)
                 print(
@@ -471,6 +524,9 @@ def main(argv=None):
         "frequency_tolerance_hz": args.frequency_tolerance_hz,
         "wav_directory": str(wav_dir),
         "reference_directory": str(reference_dir),
+        "independent_reference_directory": (
+            str(independent_reference_dir) if independent_reference_dir is not None else None
+        ),
         "candidate_limits": candidate_limits,
         "decoders": decoder_runs,
     }
