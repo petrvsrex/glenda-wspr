@@ -345,3 +345,43 @@ func TestDecodeWSPR2FindsType1Type2AndType3InOneRecording(t *testing.T) {
 		}
 	}
 }
+
+
+func TestCaptureWSPRSoftSymbolsFrequencyWindowAndCopy(t *testing.T) {
+	var values [wsprdSymbolCount]uint8
+	values[0] = 17
+	values[wsprdSymbolCount-1] = 239
+
+	for _, test := range []struct {
+		frequency float64
+		want      bool
+	}{
+		{frequency: -12.0, want: true},
+		{frequency: -8.0, want: true},
+		{frequency: -4.0, want: true},
+		{frequency: 0.0, want: true},
+		{frequency: -12.001, want: false},
+		{frequency: 0.001, want: false},
+	} {
+		got := captureWSPRSoftSymbols(test.frequency, values)
+		if !test.want {
+			if got != nil {
+				t.Errorf("frequency %.3f Hz: got %d captured symbols, want none", test.frequency, len(got))
+			}
+			continue
+		}
+		if len(got) != wsprdSymbolCount {
+			t.Errorf("frequency %.3f Hz: got %d symbols, want %d", test.frequency, len(got), wsprdSymbolCount)
+			continue
+		}
+		if got[0] != 17 || got[wsprdSymbolCount-1] != 239 {
+			t.Errorf("frequency %.3f Hz: captured symbols do not match source endpoints", test.frequency)
+		}
+	}
+
+	captured := captureWSPRSoftSymbols(-7.0, values)
+	values[0] = 99
+	if captured[0] != 17 {
+		t.Errorf("captured symbols alias source array: first value = %d, want 17", captured[0])
+	}
+}
