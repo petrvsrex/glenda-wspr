@@ -108,75 +108,75 @@ func captureWSPRSoftSymbols(frequencyOffsetHz float64, values [wsprdSymbolCount]
 // candidate in one pass. Every acquired candidate is retained, including
 // fine-sync rejections and candidates outside the fine-sync shortlist.
 type CandidateAttempt struct {
-	Pass               int                  `json:"pass"`
-	CandidateIndex     int                  `json:"candidate_index"`
-	Candidate          Candidate            `json:"candidate"`
-	CoarseSync         float64              `json:"coarse_sync"`
-	CoarseStartSample   int                  `json:"coarse_start_sample"`
-	CoarseTimeOffsetSeconds float64           `json:"coarse_time_offset_seconds"`
-	CoarseFrequencyOffsetHz float64           `json:"coarse_frequency_offset_hz"`
-	CoarseDriftHz      float64              `json:"coarse_drift_hz"`
-	CoarseValidSymbols int                  `json:"coarse_valid_symbols"`
-	FineSyncAttempted  bool                 `json:"fine_sync_attempted"`
-	FineSearchApplied  bool                 `json:"fine_search_applied"`
-	FineSync           float64              `json:"fine_sync,omitempty"`
-	StartSample        int                  `json:"start_sample,omitempty"`
-	SelectedJitterSamples int               `json:"selected_jitter_samples,omitempty"`
-	FrequencyOffsetHz  float64              `json:"frequency_offset_hz,omitempty"`
-	DriftHz            float64              `json:"drift_hz,omitempty"`
-	BlockSize          int                  `json:"block_size,omitempty"`
-	SoftSymbolRMS      float64              `json:"soft_symbol_rms,omitempty"`
-	FanoCompleted      bool                 `json:"fano_completed"`
-	FanoMetric         int                  `json:"fano_metric,omitempty"`
-	FanoCycles         uint32               `json:"fano_cycles,omitempty"`
-	FanoMaxProgress    int                  `json:"fano_max_progress,omitempty"`
-	BlockTrials        []BlockDecodeTrial   `json:"block_trials,omitempty"`
-	Message            *wspr.DecodedMessage `json:"message,omitempty"`
-	Subtraction        *SignalSubtractionStats `json:"subtraction,omitempty"`
-	SubtractionError   string               `json:"subtraction_error,omitempty"`
-	Status             string               `json:"status"`
-	Error              string               `json:"error,omitempty"`
+	Pass                    int                     `json:"pass"`
+	CandidateIndex          int                     `json:"candidate_index"`
+	Candidate               Candidate               `json:"candidate"`
+	CoarseSync              float64                 `json:"coarse_sync"`
+	CoarseStartSample       int                     `json:"coarse_start_sample"`
+	CoarseTimeOffsetSeconds float64                 `json:"coarse_time_offset_seconds"`
+	CoarseFrequencyOffsetHz float64                 `json:"coarse_frequency_offset_hz"`
+	CoarseDriftHz           float64                 `json:"coarse_drift_hz"`
+	CoarseValidSymbols      int                     `json:"coarse_valid_symbols"`
+	FineSyncAttempted       bool                    `json:"fine_sync_attempted"`
+	FineSearchApplied       bool                    `json:"fine_search_applied"`
+	FineSync                float64                 `json:"fine_sync,omitempty"`
+	StartSample             int                     `json:"start_sample,omitempty"`
+	SelectedJitterSamples   int                     `json:"selected_jitter_samples,omitempty"`
+	FrequencyOffsetHz       float64                 `json:"frequency_offset_hz,omitempty"`
+	DriftHz                 float64                 `json:"drift_hz,omitempty"`
+	BlockSize               int                     `json:"block_size,omitempty"`
+	SoftSymbolRMS           float64                 `json:"soft_symbol_rms,omitempty"`
+	FanoCompleted           bool                    `json:"fano_completed"`
+	FanoMetric              int                     `json:"fano_metric,omitempty"`
+	FanoCycles              uint32                  `json:"fano_cycles,omitempty"`
+	FanoMaxProgress         int                     `json:"fano_max_progress,omitempty"`
+	BlockTrials             []BlockDecodeTrial      `json:"block_trials,omitempty"`
+	Message                 *wspr.DecodedMessage    `json:"message,omitempty"`
+	Subtraction             *SignalSubtractionStats `json:"subtraction,omitempty"`
+	SubtractionError        string                  `json:"subtraction_error,omitempty"`
+	Status                  string                  `json:"status"`
+	Error                   string                  `json:"error,omitempty"`
 }
 
 // DecodedSignal contains one accepted WSPR message and the measurements used
 // to obtain and subtract it.
 type DecodedSignal struct {
-	Pass             int                     `json:"pass"`
-	Candidate        Candidate               `json:"candidate"`
-	Coarse           CoarseSync              `json:"coarse"`
-	Fine             FineSync                `json:"fine"`
-	SelectedJitterSamples int                `json:"selected_jitter_samples"`
-	Message          wspr.DecodedMessage     `json:"message"`
-	PayloadWord      uint64                  `json:"payload_word"`
-	BlockSize        int                     `json:"block_size"`
-	SoftSymbolRMS    float64                 `json:"soft_symbol_rms"`
-	FanoMetric       int                     `json:"fano_metric"`
-	FanoCycles       uint32                  `json:"fano_cycles"`
-	FanoMaxProgress  int                     `json:"fano_max_progress"`
-	Subtraction      *SignalSubtractionStats `json:"subtraction,omitempty"`
-	SubtractionError string                  `json:"subtraction_error,omitempty"`
+	Pass                  int                     `json:"pass"`
+	Candidate             Candidate               `json:"candidate"`
+	Coarse                CoarseSync              `json:"coarse"`
+	Fine                  FineSync                `json:"fine"`
+	SelectedJitterSamples int                     `json:"selected_jitter_samples"`
+	Message               wspr.DecodedMessage     `json:"message"`
+	PayloadWord           uint64                  `json:"payload_word"`
+	BlockSize             int                     `json:"block_size"`
+	SoftSymbolRMS         float64                 `json:"soft_symbol_rms"`
+	FanoMetric            int                     `json:"fano_metric"`
+	FanoCycles            uint32                  `json:"fano_cycles"`
+	FanoMaxProgress       int                     `json:"fano_max_progress"`
+	Subtraction           *SignalSubtractionStats `json:"subtraction,omitempty"`
+	SubtractionError      string                  `json:"subtraction_error,omitempty"`
 }
 
 // DecodePassStats summarizes one complete acquisition/decode/subtraction
 // pass. A pass always uses a fresh spectrum of the current residual signal.
 type DecodePassStats struct {
-	Pass                 int     `json:"pass"`
-	CoarseMaxDriftHz     int     `json:"coarse_max_drift_hz"`
-	FineDriftRangeHz     float64 `json:"fine_drift_range_hz"`
-	MinSyncThreshold     float64 `json:"min_sync_threshold"`
-	CandidatesAcquired   int     `json:"candidates_acquired"`
-	FanoDecoded          int     `json:"fano_decoded"` // Successful trellis decodes, before WSPR payload validation.
-	FECDecoded           int     `json:"fec_decoded"`  // Payloads accepted by the Go WSPR message unpacker.
-	FineGridSearches     int    `json:"fine_grid_searches"`
-	FineSyncAttempts     int    `json:"fine_sync_attempts"`
-	FineSynchronized     int    `json:"fine_synchronized"`
-	DecodeAttempts       int    `json:"decode_attempts"`
-	BlockDecodeTrials    int    `json:"block_decode_trials"`
-	FanoTimeouts         int    `json:"fano_timeouts"`
-	RMSRejected          int    `json:"rms_rejected"`
-	Decoded              int    `json:"decoded"`
-	Subtracted           int    `json:"subtracted"`
-	StopReason           string `json:"stop_reason,omitempty"`
+	Pass               int     `json:"pass"`
+	CoarseMaxDriftHz   int     `json:"coarse_max_drift_hz"`
+	FineDriftRangeHz   float64 `json:"fine_drift_range_hz"`
+	MinSyncThreshold   float64 `json:"min_sync_threshold"`
+	CandidatesAcquired int     `json:"candidates_acquired"`
+	FanoDecoded        int     `json:"fano_decoded"` // Successful trellis decodes, before WSPR payload validation.
+	FECDecoded         int     `json:"fec_decoded"`  // Payloads accepted by the Go WSPR message unpacker.
+	FineGridSearches   int     `json:"fine_grid_searches"`
+	FineSyncAttempts   int     `json:"fine_sync_attempts"`
+	FineSynchronized   int     `json:"fine_synchronized"`
+	DecodeAttempts     int     `json:"decode_attempts"`
+	BlockDecodeTrials  int     `json:"block_decode_trials"`
+	FanoTimeouts       int     `json:"fano_timeouts"`
+	RMSRejected        int     `json:"rms_rejected"`
+	Decoded            int     `json:"decoded"`
+	Subtracted         int     `json:"subtracted"`
+	StopReason         string  `json:"stop_reason,omitempty"`
 }
 
 // DecoderResult contains all messages and diagnostics from the iterative
@@ -229,6 +229,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 	}
 
 	working := append([]complex64(nil), baseband...)
+	oscillators := make([]toneOscillator, wsprdSymbolCount*4)
 	result := DecoderResult{
 		Messages: make([]DecodedSignal, 0, options.MaxMessages),
 		Passes:   make([]DecodePassStats, 0, options.MaxPasses),
@@ -237,7 +238,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 
 	previousPassDecoded := 0
 	for pass := 0; pass < options.MaxPasses; pass++ {
-			// wsprd skips its second pass when the first pass produced no
+		// wsprd skips its second pass when the first pass produced no
 		// successful Fano decodes, but still runs the deep third pass.
 		if pass == 1 && previousPassDecoded == 0 && options.MaxPasses > 2 {
 			pass = 2
@@ -314,11 +315,11 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			})
 			for _, skipped := range ordered[options.MaxFineCandidates:] {
 				result.Attempts = append(result.Attempts, CandidateAttempt{
-					Pass:           pass,
-					CandidateIndex: skipped.CandidateIndex,
-					Candidate:      skipped.Candidate,
+					Pass:                    pass,
+					CandidateIndex:          skipped.CandidateIndex,
+					Candidate:               skipped.Candidate,
 					CoarseSync:              skipped.Sync,
-					CoarseStartSample:      skipped.StartOffsetSamples,
+					CoarseStartSample:       skipped.StartOffsetSamples,
 					CoarseTimeOffsetSeconds: skipped.TimeOffsetSeconds,
 					CoarseFrequencyOffsetHz: skipped.FrequencyOffsetHz,
 					CoarseDriftHz:           float64(skipped.DriftHz),
@@ -355,7 +356,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			attempt.FineSyncAttempted = true
 			passStats.FineSyncAttempts++
 
-			fine, fineErr := FindFineSync(working, coarseSync, passOptions.Fine)
+			fine, fineErr := findFineSyncWithWorkspace(working, coarseSync, passOptions.Fine, oscillators)
 			if fineErr != nil {
 				attempt.Status = "fine-sync-error"
 				attempt.Error = fineErr.Error()
@@ -433,7 +434,7 @@ func DecodeWSPR2(baseband []complex64, options DecoderOptions) (DecoderResult, e
 			}
 
 			passStats.DecodeAttempts++
-			decoded, demodulated, blockSize, decodeJitter, blockTrials, decodeErr := tryDecodeBlocks(working, fine, options, pass)
+			decoded, demodulated, blockSize, decodeJitter, blockTrials, decodeErr := tryDecodeBlocksWithWorkspace(working, fine, options, pass, oscillators)
 			attempt.BlockTrials = blockTrials
 			passStats.BlockDecodeTrials += len(blockTrials)
 			for _, trial := range blockTrials {
@@ -731,12 +732,19 @@ func defaultJitterOffsets() []int {
 }
 
 func tryDecodeBlocks(baseband []complex64, fine FineSync, options DecoderOptions, pass int) (FanoResult, DemodulatedSymbols, int, int, []BlockDecodeTrial, error) {
+	return tryDecodeBlocksWithWorkspace(baseband, fine, options, pass, nil)
+}
+
+func tryDecodeBlocksWithWorkspace(baseband []complex64, fine FineSync, options DecoderOptions, pass int, oscillators []toneOscillator) (FanoResult, DemodulatedSymbols, int, int, []BlockDecodeTrial, error) {
 	var lastErr error
 	var lastResult FanoResult
 	var lastDemodulated DemodulatedSymbols
 	lastBlock := 0
 	plan := decodeBlockPlan(pass, options)
 	trials := make([]BlockDecodeTrial, 0, len(plan)*len(options.JitterOffsets))
+	if len(oscillators) < wsprdSymbolCount*4 {
+		oscillators = make([]toneOscillator, wsprdSymbolCount*4)
+	}
 	for _, block := range plan {
 		for _, jitter := range options.JitterOffsets {
 			jitteredFine := fine
@@ -747,11 +755,11 @@ func tryDecodeBlocks(baseband []complex64, fine FineSync, options DecoderOptions
 				BlockSize:     block.BlockSize,
 				BitMetric:     block.BitMetric,
 			}
-			demodulated, err := NoncoherentSequenceDetection(baseband, jitteredFine, NoncoherentOptions{
+			demodulated, err := noncoherentSequenceDetection(baseband, jitteredFine, NoncoherentOptions{
 				BlockSize:    block.BlockSize,
 				SymbolFactor: options.SymbolFactor,
 				BitMetric:    block.BitMetric,
-			})
+			}, oscillators)
 			if err != nil {
 				trial.Status = "demod-error"
 				trial.Error = err.Error()

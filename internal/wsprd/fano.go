@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 
 	"github.com/petrvsrex/glenda-wspr/internal/wspr"
 )
@@ -303,12 +304,7 @@ func encodeWSPRDFanoSymbol(state uint32) int {
 }
 
 func parity32(value uint32) byte {
-	var parity byte
-	for value != 0 {
-		parity ^= byte(value & 1)
-		value >>= 1
-	}
-	return parity
+	return byte(bits.OnesCount32(value) & 1)
 }
 
 func deinterleaveBytes(interleaved []uint8) []uint8 {
