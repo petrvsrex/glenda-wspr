@@ -745,6 +745,8 @@ func tryDecodeBlocksWithWorkspace(baseband []complex64, fine FineSync, options D
 	if len(oscillators) < wsprdSymbolCount*4 {
 		oscillators = make([]toneOscillator, wsprdSymbolCount*4)
 	}
+	fillToneOscillators(oscillators, fine.FrequencyOffsetHz, fine.DriftHz)
+
 	for _, block := range plan {
 		for _, jitter := range options.JitterOffsets {
 			jitteredFine := fine
@@ -755,7 +757,7 @@ func tryDecodeBlocksWithWorkspace(baseband []complex64, fine FineSync, options D
 				BlockSize:     block.BlockSize,
 				BitMetric:     block.BitMetric,
 			}
-			demodulated, err := noncoherentSequenceDetection(baseband, jitteredFine, NoncoherentOptions{
+			demodulated, err := noncoherentSequenceDetectionPrepared(baseband, jitteredFine, NoncoherentOptions{
 				BlockSize:    block.BlockSize,
 				SymbolFactor: options.SymbolFactor,
 				BitMetric:    block.BitMetric,
