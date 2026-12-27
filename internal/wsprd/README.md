@@ -104,9 +104,10 @@ The WSPR-2 candidate SNR correction is 26.3 dB, matching the current upstream `s
 `sync_and_demodulate()` in the current upstream `wsprd.c`: coarse timing within
 +/-128 baseband samples at 64-sample intervals; coarse frequency within +/-2 Hz
 at 0.25-Hz intervals; drift trials at +/-0.5 Hz; then, when sync exceeds 0.10,
-fine timing within +/-32 samples at 16-sample intervals and fine frequency
-within +/-2 Hz at 0.05-Hz intervals. The reported timing offset remains relative
-to the nominal two-second WSPR start.
+fine timing within +/-32 samples at 8-sample intervals and fine frequency
+within +/-2 Hz at 0.05-Hz intervals. The Go port deliberately uses a denser
+fine-time step than upstream's 16-sample grid. The reported timing offset
+remains relative to the nominal two-second WSPR start.
 
 `NoncoherentSequenceDetection` ports the block-based detector used by wsprd.
 For each 162-symbol transmission it computes four complex tone correlations

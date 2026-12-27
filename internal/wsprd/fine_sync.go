@@ -16,7 +16,7 @@ const (
 	wsprdCoarseLagRadius   = 128
 	wsprdCoarseLagStep     = 64
 	wsprdFineLagRadius     = 32
-	wsprdFineLagStep       = 16
+	wsprdFineLagStep       = 8
 	wsprdCoarseFreqRange   = 2.0
 	wsprdCoarseFreqStep    = 0.25
 	wsprdFineFreqRange     = 2.0
@@ -26,10 +26,11 @@ const (
 	wsprdDefaultSymbolFact = 50.0
 )
 
-// FineSyncOptions controls the two-stage refinement used by wsprd after the
-// coarse spectrogram search. Defaults mirror the current upstream call grid:
-// coarse lag +/-128/64, frequency +/-2/0.25 Hz, drift +/-0.5 Hz, then (when
-// sync exceeds 0.10) fine lag +/-32/16 and frequency +/-2/0.05 Hz.
+// FineSyncOptions controls the two-stage refinement used by the Go wsprd
+// receiver after the coarse spectrogram search. Defaults follow the wsprd
+// sequence: coarse lag +/-128/64, coarse frequency +/-2/0.25 Hz, drift +/-0.5
+// Hz, then (when sync exceeds 0.10) fine lag +/-32/8 and frequency +/-2/0.05 Hz.
+// The 8-sample fine-time step is deliberately denser than upstream's 16.
 type FineSyncOptions struct {
 	CoarseTimeSearchRadiusSamples int
 	CoarseTimeSearchStepSamples   int
@@ -43,7 +44,7 @@ type FineSyncOptions struct {
 	FineFrequencySearchStepHz     float64
 }
 
-// DefaultFineSyncOptions returns the refinement search grid used by wsprd.
+// DefaultFineSyncOptions returns the default refinement search grid used by the Go wsprd-compatible decoder.
 func DefaultFineSyncOptions() FineSyncOptions {
 	return FineSyncOptions{
 		CoarseTimeSearchRadiusSamples: wsprdCoarseLagRadius,
