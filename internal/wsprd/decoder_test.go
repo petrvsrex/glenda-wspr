@@ -2,6 +2,7 @@
 package wsprd
 
 import (
+	"errors"
 	"math"
 	"testing"
 
@@ -36,6 +37,33 @@ func TestDecodeWSPR2FindsSingleEncodedSignal(t *testing.T) {
 	}
 	if got.Messages[0].Subtraction != nil {
 		t.Error("single-pass mode must not subtract decoded signals")
+	}
+	var decodedAttempt *CandidateAttempt
+	for index := range got.Attempts {
+		if got.Attempts[index].Status == "decoded" {
+			decodedAttempt = &got.Attempts[index]
+			break
+		}
+	}
+	if decodedAttempt == nil {
+		t.Fatalf("no successful candidate attempt recorded: %+v", got.Attempts)
+	}
+	if !decodedAttempt.FineSyncAttempted || decodedAttempt.FineSearchApplied != got.Messages[0].Fine.FineSearchApplied {
+		t.Errorf("fine-sync diagnostics do not match decoded signal: %+v", decodedAttempt)
+	}
+	if decodedAttempt.CoarseStartSample <= 0 || decodedAttempt.CoarseValidSymbols <= 0 ||
+		decodedAttempt.CoarseFrequencyOffsetHz == 0 {
+		t.Errorf("incomplete coarse-sync diagnostics: %+v", decodedAttempt)
+	}
+	if len(decodedAttempt.BlockTrials) != 1 || decodedAttempt.BlockTrials[0].Status != "decoded" {
+		t.Fatalf("expected one successful block trial, got %+v", decodedAttempt.BlockTrials)
+	}
+	trial := decodedAttempt.BlockTrials[0]
+	if trial.BlockSize != got.Messages[0].BlockSize || trial.RMS <= 0 || !trial.FanoCompleted {
+		t.Errorf("incomplete successful block diagnostics: %+v", trial)
+	}
+	if trial.FanoCycles == 0 || trial.FanoMaxProgress != 80 {
+		t.Errorf("unexpected Fano completion diagnostics: %+v", trial)
 	}
 	if len(got.Passes) != 1 || got.Passes[0].Decoded != 1 {
 		t.Errorf("unexpected pass statistics: %+v", got.Passes)
@@ -93,12 +121,36 @@ func TestDecodeWSPR2SubtractionFindsSecondSignalOnNextPass(t *testing.T) {
 	}
 }
 
+func TestTryDecodeBlocksStopsAfterFanoPayloadRejection(t *testing.T) {
+	// This is an encoded convolutional codeword, but word zero is not a valid
+	// WSPR Type 1/2/3 payload. wsprd stops the jitter loop after Fano succeeds.
+	baseband := make([]complex64, WSPR2BasebandSamples)
+	addSyntheticWSPR(baseband, wspr.EncodeWord(0), 768, 7.32421875, 2.0, 0.1)
+	fine := FineSync{
+		StartSample:       768,
+		FrequencyOffsetHz: 7.32421875,
+		DriftHz:           2.0,
+		Sync:              1.0,
+	}
+	options := DefaultDecoderOptions()
+	_, _, blockSize, jitter, trials, err := tryDecodeBlocks(baseband, fine, options, 0)
+	if !errors.Is(err, ErrInvalidWSPRPayload) {
+		t.Fatalf("decode error = %v, want ErrInvalidWSPRPayload", err)
+	}
+	if blockSize != 1 || jitter != 0 {
+		t.Fatalf("selected block/jitter = %d / %d, want 1 / 0", blockSize, jitter)
+	}
+	if len(trials) != 1 || trials[0].Status != "fano-decoded-invalid-payload" || !trials[0].FanoCompleted {
+		t.Fatalf("invalid payload should stop after its first successful Fano trial: %+v", trials)
+	}
+}
+
 func TestDecoderOptionsDefaultAndValidation(t *testing.T) {
 	got, err := normalizeDecoderOptions(DecoderOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.MaxPasses != 3 || got.MaxFineCandidates != 24 || got.Candidates.MaxCandidates != 200 {
+	if got.MaxPasses != 3 || got.MaxFineCandidates != WSPR2MaximumAcquisitionCandidates || got.Candidates.MaxCandidates != WSPR2MaximumAcquisitionCandidates {
 		t.Fatalf("unexpected defaults: %+v", got)
 	}
 	bad := DefaultDecoderOptions()
@@ -110,6 +162,51 @@ func TestDecoderOptionsDefaultAndValidation(t *testing.T) {
 	bad.BlockSizes = []int{1, 1}
 	if _, err := normalizeDecoderOptions(bad); err == nil {
 		t.Fatal("expected duplicate block-size error")
+	}
+	bad = DefaultDecoderOptions()
+	bad.JitterOffsets = []int{0, -8, -8}
+	if _, err := normalizeDecoderOptions(bad); err == nil {
+		t.Fatal("expected duplicate jitter-offset error")
+	}
+	bad = DefaultDecoderOptions()
+	bad.JitterOffsets = []int{8, 0}
+	if _, err := normalizeDecoderOptions(bad); err == nil {
+		t.Fatal("expected jitter offsets to start at zero")
+	}
+}
+
+func TestWSPRPassDecodePlanAndJitterOrder(t *testing.T) {
+	options := DefaultDecoderOptions()
+	for _, pass := range []int{0, 1} {
+		plan := decodeBlockPlan(pass, options)
+		if len(plan) != 1 || plan[0] != (blockDecodePlan{BlockSize: 1}) {
+			t.Errorf("pass %d plan = %+v, want one-symbol noncoherent detection", pass, plan)
+		}
+	}
+	deep := decodeBlockPlan(2, options)
+	want := []blockDecodePlan{
+		{BlockSize: 1},
+		{BlockSize: 2},
+		{BlockSize: 3},
+		{BlockSize: 1, BitMetric: true},
+	}
+	if len(deep) != len(want) {
+		t.Fatalf("deep-pass plan = %+v, want %+v", deep, want)
+	}
+	for i := range want {
+		if deep[i] != want[i] {
+			t.Errorf("deep-pass plan[%d] = %+v, want %+v", i, deep[i], want[i])
+		}
+	}
+	wantJitter := []int{0, -8, 8, -16, 16, -24, 24, -32, 32, -40, 40, -48, 48, -56, 56, -64, 64}
+	gotJitter := defaultJitterOffsets()
+	if len(gotJitter) != len(wantJitter) {
+		t.Fatalf("jitter offsets = %v, want %v", gotJitter, wantJitter)
+	}
+	for i := range wantJitter {
+		if gotJitter[i] != wantJitter[i] {
+			t.Errorf("jitter offsets[%d] = %d, want %d", i, gotJitter[i], wantJitter[i])
+		}
 	}
 }
 
@@ -139,15 +236,15 @@ func TestDecodeWSPR2DoesNotModifyInput(t *testing.T) {
 func TestDuplicateFineSyncUsesBothFrequencyAndTime(t *testing.T) {
 	options := DefaultDecoderOptions()
 	prior := FineSync{StartSample: 1000, FrequencyOffsetHz: 10}
-	close := FineSync{StartSample: 1040, FrequencyOffsetHz: 10.5}
+	close := FineSync{StartSample: 1015, FrequencyOffsetHz: 10.04}
 	if _, ok := findDuplicateFineSync([]FineSync{prior}, close, options); !ok {
 		t.Fatal("near-identical synchronization hypotheses should be duplicates")
 	}
-	separateTime := FineSync{StartSample: 1200, FrequencyOffsetHz: 10.5}
+	separateTime := FineSync{StartSample: 1016, FrequencyOffsetHz: 10.04}
 	if _, ok := findDuplicateFineSync([]FineSync{prior}, separateTime, options); ok {
 		t.Fatal("different transmission times must not be deduplicated")
 	}
-	separateFrequency := FineSync{StartSample: 1040, FrequencyOffsetHz: 11}
+	separateFrequency := FineSync{StartSample: 1015, FrequencyOffsetHz: 10.05}
 	if _, ok := findDuplicateFineSync([]FineSync{prior}, separateFrequency, options); ok {
 		t.Fatal("frequency separation outside tolerance must not be deduplicated")
 	}
@@ -246,5 +343,44 @@ func TestDecodeWSPR2FindsType1Type2AndType3InOneRecording(t *testing.T) {
 		if !found[tc.word] {
 			t.Errorf("%s payload %#013x not decoded; got=%+v passes=%+v attempts=%+v", tc.name, tc.word, got.Messages, got.Passes, got.Attempts)
 		}
+	}
+}
+
+func TestCaptureWSPRSoftSymbolsFrequencyWindowAndCopy(t *testing.T) {
+	var values [wsprdSymbolCount]uint8
+	values[0] = 17
+	values[wsprdSymbolCount-1] = 239
+
+	for _, test := range []struct {
+		frequency float64
+		want      bool
+	}{
+		{frequency: -12.0, want: true},
+		{frequency: -8.0, want: true},
+		{frequency: -4.0, want: true},
+		{frequency: 0.0, want: true},
+		{frequency: -12.001, want: false},
+		{frequency: 0.001, want: false},
+	} {
+		got := captureWSPRSoftSymbols(test.frequency, values)
+		if !test.want {
+			if got != nil {
+				t.Errorf("frequency %.3f Hz: got %d captured symbols, want none", test.frequency, len(got))
+			}
+			continue
+		}
+		if len(got) != wsprdSymbolCount {
+			t.Errorf("frequency %.3f Hz: got %d symbols, want %d", test.frequency, len(got), wsprdSymbolCount)
+			continue
+		}
+		if got[0] != 17 || got[wsprdSymbolCount-1] != 239 {
+			t.Errorf("frequency %.3f Hz: captured symbols do not match source endpoints", test.frequency)
+		}
+	}
+
+	captured := captureWSPRSoftSymbols(-7.0, values)
+	values[0] = 99
+	if captured[0] != 17 {
+		t.Errorf("captured symbols alias source array: first value = %d, want 17", captured[0])
 	}
 }

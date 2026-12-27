@@ -73,15 +73,53 @@ func TestBuildWSPRDecoderReportFromEncodedWAV(t *testing.T) {
 	if report.Decoder != "wsprd" || report.AudioSampleRate != sampleRate {
 		t.Fatalf("unexpected report metadata: %+v", report)
 	}
+	if len(report.BlockSizes) != 3 || report.BlockSizes[0] != 1 ||
+		report.BlockSizes[1] != 2 || report.BlockSizes[2] != 3 {
+		t.Errorf("unexpected wsprd deep-pass block plan: %v", report.BlockSizes)
+	}
+	wantJitter := []int{0, -8, 8, -16, 16, -24, 24, -32, 32, -40, 40, -48, 48, -56, 56, -64, 64}
+	if len(report.JitterOffsets) != len(wantJitter) {
+		t.Fatalf("jitter configuration = %v, want %v", report.JitterOffsets, wantJitter)
+	}
+	for i := range wantJitter {
+		if report.JitterOffsets[i] != wantJitter[i] {
+			t.Errorf("jitter configuration[%d] = %d, want %d", i, report.JitterOffsets[i], wantJitter[i])
+		}
+	}
 	if report.CandidateCount == 0 || report.RefinedCandidates == 0 {
 		t.Fatalf("native decoder did not acquire or refine candidates: %+v", report)
 	}
 	found := false
 	for _, candidate := range report.Candidates {
+		if candidate.AttemptStatus == "" {
+			t.Errorf("candidate report is missing its attempt status: %+v", candidate)
+		}
 		if candidate.FECStatus == "unconfirmed" && candidate.Message != nil &&
 			candidate.Message.Callsign == "PD2K" && candidate.Message.Locator == "JO21" && candidate.Message.PowerDBm == 10 {
 			if candidate.FanoCycles == 0 || candidate.SoftSymbolRMS <= 0 {
 				t.Errorf("decoded candidate is missing Fano/RMS diagnostics: %+v", candidate)
+			}
+			if candidate.AttemptStatus != "decoded" || !candidate.FineSyncAttempted {
+				t.Errorf("decoded candidate is missing synchronization/attempt status: %+v", candidate)
+			}
+			if candidate.CoarseStartSample <= 0 || candidate.CoarseValidSymbols <= 0 {
+				t.Errorf("decoded candidate is missing coarse-sync estimates: %+v", candidate)
+			}
+			if len(candidate.BlockTrials) == 0 || candidate.BlockTrials[len(candidate.BlockTrials)-1].Status != "decoded" {
+				t.Errorf("decoded candidate is missing successful block-trial diagnostics: %+v", candidate.BlockTrials)
+			}
+			if candidate.BlockTrials[len(candidate.BlockTrials)-1].JitterSamples != 0 ||
+				candidate.SelectedJitterSamples != 0 {
+				t.Errorf("first successful synthetic decode selected jitter %+d; want zero-offset first trial", candidate.SelectedJitterSamples)
+			}
+			if len(report.Passes) != 1 || report.Passes[0].CoarseMaxDriftHz != 4 ||
+				report.Passes[0].FineDriftRangeHz != 0.5 ||
+				report.Passes[0].MinSyncThreshold != 0.12 ||
+				report.Passes[0].FanoDecoded != 1 || report.Passes[0].FECDecoded != 1 {
+				t.Errorf("unexpected first-pass wsprd settings and decode counts: %+v", report.Passes)
+			}
+			if candidate.FanoMaxProgress != 80 {
+				t.Errorf("Fano max progress = %d, want 80", candidate.FanoMaxProgress)
 			}
 			found = true
 			break

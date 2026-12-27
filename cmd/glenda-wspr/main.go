@@ -98,10 +98,11 @@ func runDecode(args []string) error {
 	dedupFrequency := fs.Float64("dedup-frequency-hz", 4.5, "frequency separation below which candidates may be duplicates")
 	dedupTimeMS := fs.Int("dedup-time-ms", 2000, "time separation below which candidates may be duplicates (milliseconds)")
 	wsprdCandidates := fs.Int("wsprd-candidates", 200, "maximum spectral candidates acquired by the native wsprd decoder (1..200)")
-	wsprdFineCandidates := fs.Int("wsprd-max-fine-candidates", 24, "maximum candidates receiving fine synchronization per pass (1..200)")
+	wsprdFineCandidates := fs.Int("wsprd-max-fine-candidates", 200, "maximum candidates receiving fine synchronization per pass (default 200; lower for speed)")
 	wsprdPasses := fs.Int("wsprd-passes", 3, "maximum native wsprd decode passes (1..5)")
 	wsprdWideband := fs.Bool("wsprd-wideband", false, "use the wider +/-150 Hz native wsprd acquisition range")
 	wsprdMoreCandidates := fs.Bool("wsprd-more-candidates", false, "enable wsprd's additional every-third-bin candidate acquisition")
+	wsprdQuick := fs.Bool("wsprd-quick", false, "disable wsprd's timing-jitter search (quick mode; lower sensitivity)")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), `Usage:
   glenda-wspr decode -input FILE [-decoder wsprd|legacy|compare] [-json]
@@ -149,6 +150,9 @@ Options:
 		if err != nil {
 			return err
 		}
+		if *wsprdQuick {
+			options.JitterOffsets = []int{0}
+		}
 		report, err := buildWSPRDecoderReport(*input, options)
 		if err != nil {
 			return err
@@ -179,6 +183,9 @@ Options:
 		wsprdOptions, err := makeWSPRDecoderOptions(*wsprdCandidates, *wsprdFineCandidates, *wsprdPasses, *wsprdWideband, *wsprdMoreCandidates)
 		if err != nil {
 			return err
+		}
+		if *wsprdQuick {
+			wsprdOptions.JitterOffsets = []int{0}
 		}
 		wsprdReport, err := buildWSPRDecoderReport(*input, wsprdOptions)
 		if err != nil {

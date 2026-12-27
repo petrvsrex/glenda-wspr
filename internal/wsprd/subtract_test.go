@@ -9,6 +9,86 @@ import (
 	"github.com/petrvsrex/glenda-wspr/internal/wspr"
 )
 
+func TestMakeWSPRReferenceMatchesWSPRFloatArithmetic(t *testing.T) {
+	channelSymbols := make([]byte, wsprdSubtractSymbols)
+	for i := range channelSymbols {
+		channelSymbols[i] = byte((i*3 + 1) % 4)
+	}
+	const frequency = 7.123456789
+	const drift = -1.375
+
+	got := makeWSPRReference(channelSymbols, frequency, drift)
+	want := makeWSPRReferenceCFloat(channelSymbols, frequency, drift)
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("reference sample %d = %v, want C-float result %v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestMakeSubtractionFilterMatchesWSPRFloatArithmetic(t *testing.T) {
+	gotWeights, gotPartial := makeSubtractionFilter()
+	wantWeights, wantPartial := makeSubtractionFilterCFloat()
+
+	for i := range wantWeights {
+		if gotWeights[i] != wantWeights[i] {
+			t.Fatalf("filter weight %d = %.9g, want %.9g", i, gotWeights[i], wantWeights[i])
+		}
+		if gotPartial[i] != wantPartial[i] {
+			t.Fatalf("partial sum %d = %.9g, want %.9g", i, gotPartial[i], wantPartial[i])
+		}
+	}
+}
+
+// These test-only helpers spell out the C float storage boundaries separately
+// from the production helpers. They mirror the declarations and expressions
+// in wsprd.c subtract_signal2().
+func makeWSPRReferenceCFloat(channelSymbols []byte, frequency, drift float64) []complex64 {
+	reference := make([]complex64, len(channelSymbols)*wsprdSubtractSymbolSamples)
+	pi := float32(4 * math.Atan(1.0))
+	dt := float32(1.0 / 375.0)
+	df := float32(375.0 / 256.0)
+	twopidt := float32(2.0 * float64(pi) * float64(dt))
+	f0 := float32(frequency)
+	drift0 := float32(drift)
+	nsym := float32(len(channelSymbols))
+	var phi float32
+
+	for i, symbol := range channelSymbols {
+		cs := float32(symbol)
+		half := float64(nsym) / 2.0
+		dphi := float32(float64(twopidt) * (float64(f0) +
+			(float64(drift0)/2.0)*(float64(float32(i))-half)/half +
+			(float64(cs)-1.5)*float64(df)))
+		for j := 0; j < wsprdSubtractSymbolSamples; j++ {
+			index := i*wsprdSubtractSymbolSamples + j
+			reference[index] = complex(float32(math.Cos(float64(phi))), float32(math.Sin(float64(phi))))
+			phi += dphi
+		}
+	}
+	return reference
+}
+
+func makeSubtractionFilterCFloat() ([]float32, []float32) {
+	weights := make([]float32, wsprdSubtractFilterSamples)
+	partial := make([]float32, wsprdSubtractFilterSamples)
+	pi := float32(4 * math.Atan(1.0))
+	denominator := float32(wsprdSubtractFilterSamples - 1)
+	var norm float32
+	for i := range weights {
+		angle := float32(pi * float32(i) / denominator)
+		weights[i] = float32(math.Sin(float64(angle)))
+		norm += weights[i]
+	}
+	for i := range weights {
+		weights[i] = weights[i] / norm
+	}
+	for i := 1; i < len(weights); i++ {
+		partial[i] = partial[i-1] + weights[i]
+	}
+	return weights, partial
+}
+
 func TestSubtractDecodedSignalRemovesAllWSPRMessageTypes(t *testing.T) {
 	cases := []struct {
 		name string

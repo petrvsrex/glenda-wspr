@@ -8,6 +8,22 @@ import (
 	"github.com/petrvsrex/glenda-wspr/internal/wspr"
 )
 
+func TestDefaultFineSyncOptionsUsesEightSampleTimingStep(t *testing.T) {
+	fine := DefaultFineSyncOptions()
+
+	if got, want := fine.FineTimeSearchRadiusSamples, 32; got != want {
+		t.Fatalf("fine timing radius %d, want %d", got, want)
+	}
+	if got, want := fine.FineTimeSearchStepSamples, 8; got != want {
+		t.Fatalf("fine timing step %d, want %d", got, want)
+	}
+
+	decoder := DefaultDecoderOptions()
+	if got, want := decoder.Fine.FineTimeSearchStepSamples, 8; got != want {
+		t.Fatalf("decoder fine timing step %d, want %d", got, want)
+	}
+}
+
 func TestFindFineSyncRefinesTimingFrequencyAndDrift(t *testing.T) {
 	symbols, err := wspr.EncodeType1("K1ABC", "FN42", 37)
 	if err != nil {
@@ -92,7 +108,7 @@ func TestNoncoherentSequenceDetectionDecodesEncodedWaveform(t *testing.T) {
 				softValue := int(value) - 128
 				quantizedSquares += float64(softValue * softValue)
 			}
-			wantRMS := math.Sqrt(quantizedSquares / wsprdSymbolCount)
+			wantRMS := float64(float32(math.Sqrt(quantizedSquares / wsprdSymbolCount)))
 			if math.Abs(got.RMS-wantRMS) > 1e-12 {
 				t.Errorf("RMS %.12f does not match quantized symbol RMS %.12f", got.RMS, wantRMS)
 			}

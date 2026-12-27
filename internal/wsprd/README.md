@@ -58,6 +58,14 @@ The candidate output limit may be set from 1 to 200. It is an output cap after
 frequency filtering and SNR sorting; the internal acquisition pool remains
 limited to 200 as in the upstream implementation.
 
+The spectrum path now retains upstream float32 rounding points for per-frame
+power, the seven-bin sum, the sorted noise estimate, normalized peak values,
+strict local-maximum comparisons, candidate frequency, and stored SNR. The
+public diagnostic structs keep float64 fields, but expose exact float64
+representations of the upstream float32 results. This narrows the numerical
+gap with `wsprd.c` before synchronization; the mixed-radix FFT itself is
+still not promised to be bit-identical to FFTW.
+
 This stage only finds and ranks spectral peaks. A peak is not yet a WSPR
 message. Timing, frequency and drift synchronization are the next stage.
 
@@ -96,9 +104,10 @@ The WSPR-2 candidate SNR correction is 26.3 dB, matching the current upstream `s
 `sync_and_demodulate()` in the current upstream `wsprd.c`: coarse timing within
 +/-128 baseband samples at 64-sample intervals; coarse frequency within +/-2 Hz
 at 0.25-Hz intervals; drift trials at +/-0.5 Hz; then, when sync exceeds 0.10,
-fine timing within +/-32 samples at 16-sample intervals and fine frequency
-within +/-2 Hz at 0.05-Hz intervals. The reported timing offset remains relative
-to the nominal two-second WSPR start.
+fine timing within +/-32 samples at 8-sample intervals and fine frequency
+within +/-2 Hz at 0.05-Hz intervals. The Go port deliberately uses a denser
+fine-time step than upstream's 16-sample grid. The reported timing offset
+remains relative to the nominal two-second WSPR start.
 
 `NoncoherentSequenceDetection` ports the block-based detector used by wsprd.
 For each 162-symbol transmission it computes four complex tone correlations
@@ -107,6 +116,14 @@ produces max-log soft metrics. Supported block lengths are 1, 2, 3, 6 and 9
 symbols. A positive signed metric favours encoded bit 1; `FanoLLR` converts the
 sign convention expected by Glenda's Fano decoder. The unsigned `Values`
 field mirrors wsprd's 0..255 symbol representation centred on 128.
+
+The oscillator recurrence, correlator accumulators, block combinations,
+soft-metric normalization and byte quantization use float32 intermediates to
+match the arithmetic types and rounding points in upstream `wsprd.c`.
+Double-precision expressions are retained only where the C source's double
+literals promote an expression before assigning it back to a float. Tests in
+`float32_parity_test.go` compare synchronization and soft-symbol results with
+a separate C-style float32 reference calculation.
 
 The fine search and demodulator are deliberately exposed as separate
 operations. This lets the caller compare block lengths and retain the sync/RMS
@@ -158,6 +175,13 @@ current upstream `wsprd.c`. It accepts a validated 50-bit payload and the fine
 frequency, drift, and start-sample estimate. The payload is re-encoded through
 the shared WSPR encoder to recover the exact 162 channel-tone symbols.
 
+The reference phase increment and low-pass window also preserve the
+float storage points in `subtract_signal2()`: `dt`, `df`, `pi`, and
+`twopidt` are stored as float before the promoted double expressions are
+assigned back to float; phase recurrence, filter weights, normalization, and
+partial sums remain float. Dedicated tests compare these paths with separate
+C-style reference calculations.
+
 The subtractor then:
 
 1. Builds the continuous-phase complex reference waveform at 375 samples/s,
@@ -191,31 +215,46 @@ mono, 16-bit PCM RIFF/WAVE recording.
 
 Each pass recalculates the spectrogram and averaged spectrum from the current
 residual, normalizes it, acquires up to the upstream 200 spectral candidates,
-and evaluates coarse synchronization. Candidates are ranked by coarse sync;
-only the best 24 per pass receive fine synchronization by default. This extra
-fine-sync cap is a Glenda resource bound, not an upstream wsprd limit. The
-first-pass and subsequent-pass sync gates default to 0.10 and 0.12, matching
-the upstream tuning constants. Fine-synchronized hypotheses that converge to
-the same start time and frequency are deduplicated before FEC attempts.
+and evaluates coarse synchronization. The acquired candidates retain the
+upstream SNR-descending order, and all acquired candidates receive fine
+synchronization by default. An optional lower Glenda fine-sync cap selects the
+strongest coarse-sync hypotheses before refinement; this can reduce sensitivity
+and is intended only for resource-constrained runs. The fine-grid refinement
+gate defaults to 0.10; the post-refinement candidate threshold is 0.12 on
+passes 1 and 2, and 0.10 on the deep third pass.
 
-For each remaining hypothesis the decoder tries noncoherent block sizes 1, 2,
-3, 6 and 9 in that order. The first valid Fano/payload decode is accepted. Its
-coherent signal component is then subtracted from the private working
-baseband. The next pass recomputes the spectrum from that residual, allowing
-signals masked by stronger transmissions to be acquired. The default is three
-passes and 50 output messages, corresponding to wsprd's default pass and
-result-array limits. If the first pass finds no message, later subtraction
-passes are skipped. A single-pass configuration disables subtraction.
+The first two passes use one-symbol noncoherent detection. The third pass
+disables coarse and local drift refinement and tries block sizes 1, 2 and 3,
+followed by a one-symbol retry with bit-by-bit normalization. Each block
+configuration uses wsprd's timing-jitter sequence: 0, -8, +8, -16, +16,
+through -64 and +64 baseband samples. The first successful Fano decode ends
+the block/jitter search, even if the subsequent WSPR payload sanity check
+rejects the decoded bits.
+
+The pass counter therefore distinguishes Fano completions from valid unpacked
+WSPR payloads. A Fano completion, not the number of printed/unique messages,
+controls whether the second pass is skipped. Valid payloads are reconstructed
+and subtracted using the unjittered refined timing estimate; jitter is used
+only while producing soft symbols. A valid signal is subtracted before output
+duplicate suppression.
+
+The default is three passes and 50 output messages. A single-pass
+configuration disables subtraction. `-wsprd-quick` at the CLI retains only
+the zero-jitter trial; it is intended for diagnostics and is not the
+representative benchmark mode. The representative 66-recording benchmark
+uses all 200 fine-sync candidates, the wideband +/-150 Hz range, and full
+timing-jitter recovery.
 
 `DecoderResult` includes accepted messages, per-pass counters, and candidate
-attempt diagnostics. A `glenda-unmatched` distinction is not implied by this
-stage; independent WSJT-X reference comparison remains the benchmark's job.
-The 24-candidate fine-sync bound, deduplication tolerances and decoder stages
-are configurable through `DecoderOptions`. Use `DefaultDecoderOptions` before
-overriding individual values.
+attempt diagnostics, including each block/jitter trial. Independent WSJT-X
+reference comparison remains the benchmark's job. The default fine-sync limit
+is the full 200-candidate acquisition pool; a lower value is an explicit
+Glenda resource limit and is not present in upstream wsprd. Use
+`DefaultDecoderOptions` before overriding individual values.
 
-The orchestration follows the three-pass and sync-threshold structure in the
-current upstream `wsprd.c` main loop. The per-candidate block-size fallback
-and bounded fine-sync shortlist are explicit Glenda policy choices and should
-be compared against the 66-file reference set before claiming parity with
-WSJT-X.
+This orchestration now follows the upstream three-pass, jitter, block-plan
+and refined-candidate ordering structure. Candidate acquisition and reporting
+still have Glenda-specific elements. In particular, the Type 3 callsign-hash
+table/unpack validation and the optional OSD path are not yet a complete Go
+port of the upstream path. A successful benchmark therefore improves confidence
+but does not by itself prove full behavioral parity with WSJT-X.

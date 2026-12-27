@@ -51,29 +51,36 @@ func NormalizeSpectrum(bins [wsprdSpectrumFFTSize]float64) (Spectrum, error) {
 	var result Spectrum
 	result.Bins = bins
 	const halfWindow = wsprdSpectrumSmooth / 2
+	var smoothed [wsprdSpectrumBins]float32
 	for i := 0; i < wsprdSpectrumBins; i++ {
 		center := wsprdSpectrumFFTSize/2 - 205 + i
 		for offset := -halfWindow; offset <= halfWindow; offset++ {
-			result.Smoothed[i] += bins[center+offset]
+			smoothed[i] += float32(bins[center+offset])
 		}
+		result.Smoothed[i] = float64(smoothed[i])
 	}
 
-	noise := make([]float64, wsprdSpectrumBins)
-	copy(noise, result.Smoothed[:])
-	sort.Float64s(noise)
-	result.NoiseLevel = noise[122] // 123/411: the 30th percentile.
-	if result.NoiseLevel <= 0 || math.IsNaN(result.NoiseLevel) || math.IsInf(result.NoiseLevel, 0) {
+	noise := make([]float32, wsprdSpectrumBins)
+	copy(noise, smoothed[:])
+	sort.Slice(noise, func(i, j int) bool { return noise[i] < noise[j] })
+	noiseLevel := noise[122] // 123/411: the 30th percentile.
+	result.NoiseLevel = float64(noiseLevel)
+	if noiseLevel <= 0 || math.IsNaN(float64(noiseLevel)) || math.IsInf(float64(noiseLevel), 0) {
 		return Spectrum{}, errors.New("spectrum noise estimate is not positive and finite")
 	}
 
-	const minSNR = 0.15848931924611134 // 10^(-8/10)
-	const floor = 0.1 * minSNR
-	for i, power := range result.Smoothed {
-		normalized := power/result.NoiseLevel - 1.0
+	// wsprd stores min_snr as float after evaluating pow() in double.
+	minSNR := float32(math.Pow(10.0, -8.0/10.0))
+	// The C literal 0.1 promotes min_snr to double before assignment to float.
+	floor := float32(0.1 * float64(minSNR))
+	for i, power := range smoothed {
+		// The 1.0 literal promotes this expression to double; smspec[i] is
+		// then assigned back to float.
+		normalized := float32(float64(power)/float64(noiseLevel) - 1.0)
 		if normalized < minSNR {
 			normalized = floor
 		}
-		result.Normalized[i] = normalized
+		result.Normalized[i] = float64(normalized)
 	}
 	return result, nil
 }

@@ -30,13 +30,43 @@ func TestFindCandidatesRanksLocalMaximaBySNR(t *testing.T) {
 	if got[0].Bin != 215 || got[1].Bin != 370 {
 		t.Fatalf("candidate order is [%d %d], want [215 370]", got[0].Bin, got[1].Bin)
 	}
-	wantSNR := 10*math.Log10(100) - WSPR2SNRBandwidthCorrectionDB
-	if math.Abs(got[0].SignalToNoiseDB-wantSNR) > 1e-12 {
-		t.Fatalf("SNR %.12f dB, want %.12f dB", got[0].SignalToNoiseDB, wantSNR)
+	wantSNR := float64(float32(10*math.Log10(100) - float64(float32(WSPR2SNRBandwidthCorrectionDB))))
+	if got[0].SignalToNoiseDB != wantSNR {
+		t.Fatalf("SNR %.12f dB, want float32-rounded %.12f dB", got[0].SignalToNoiseDB, wantSNR)
 	}
-	wantFrequency := float64(215-205) * WSPR2FrequencyBinWidthHz
-	if math.Abs(got[0].FrequencyOffsetHz-wantFrequency) > 1e-12 {
-		t.Fatalf("frequency offset %.12f Hz, want %.12f Hz", got[0].FrequencyOffsetHz, wantFrequency)
+	wantFrequency := float64(float32(float32(215-205) * float32(WSPR2FrequencyBinWidthHz)))
+	if got[0].FrequencyOffsetHz != wantFrequency {
+		t.Fatalf("frequency offset %.12f Hz, want float32-rounded %.12f Hz", got[0].FrequencyOffsetHz, wantFrequency)
+	}
+}
+
+func TestFindCandidatesUsesFloat32PeakComparisons(t *testing.T) {
+	spectrum := flatTestSpectrum(0.1)
+	spectrum.Normalized[204] = 1.0
+	// This is a local maximum in float64, but rounds to the same float32
+	// value as the left neighbour. Upstream's strict float comparison sees
+	// a plateau and must not emit a candidate.
+	spectrum.Normalized[205] = 1.0 + 1e-9
+	spectrum.Normalized[206] = 0.1
+
+	got, err := FindCandidates(spectrum, WidebandCandidateOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range got {
+		if candidate.Bin == 205 {
+			t.Fatal("float64-only peak was emitted; upstream float32 should see a plateau")
+		}
+	}
+}
+
+func TestMakeCandidateStoresFloat32Fields(t *testing.T) {
+	got := makeCandidate(207, 0.123456789)
+	power := float32(0.123456789)
+	wantFrequency := float64(float32(float32(207-205) * float32(WSPR2FrequencyBinWidthHz)))
+	wantSNR := float64(float32(10*math.Log10(float64(power)) - float64(float32(WSPR2SNRBandwidthCorrectionDB))))
+	if got.RelativePower != float64(power) || got.FrequencyOffsetHz != wantFrequency || got.SignalToNoiseDB != wantSNR {
+		t.Fatalf("candidate fields do not match upstream float32 storage: got %#v", got)
 	}
 }
 

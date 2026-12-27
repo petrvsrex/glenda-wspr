@@ -26,6 +26,10 @@ type wsprdDecoderReport struct {
 	MaxCandidates     int                     `json:"max_candidates"`
 	MaxFineCandidates int                     `json:"max_fine_candidates"`
 	MaxPasses         int                     `json:"max_passes"`
+	BlockSizes        []int                   `json:"block_sizes"`
+	JitterOffsets     []int                   `json:"jitter_offsets"`
+	SymbolFactor      float64                 `json:"symbol_factor"`
+	BitMetric         bool                    `json:"bit_metric"`
 	Wideband          bool                    `json:"wideband"`
 	MoreCandidates    bool                    `json:"more_candidates"`
 	CandidateCount    int                     `json:"candidate_count"`
@@ -55,8 +59,17 @@ type wsprdCandidateReport struct {
 	FineSearchApplied     bool                          `json:"fine_search_applied"`
 	FineSyncScore         float64                       `json:"fine_sync_score"`
 	CoarseSyncScore       float64                       `json:"coarse_sync_score"`
+	CoarseStartSample      int                           `json:"coarse_start_sample"`
+	CoarseTimeOffsetSeconds float64                     `json:"coarse_time_offset_seconds"`
+	CoarseFrequencyOffsetHz float64                     `json:"coarse_frequency_offset_hz"`
+	CoarseDriftHz          float64                       `json:"coarse_drift_hz"`
+	CoarseValidSymbols     int                           `json:"coarse_valid_symbols"`
 	BlockSize             int                           `json:"block_size,omitempty"`
+	SelectedJitterSamples int                           `json:"selected_jitter_samples,omitempty"`
 	SoftSymbolRMS         float64                       `json:"soft_symbol_rms,omitempty"`
+	BlockTrials           []wsprd.BlockDecodeTrial      `json:"block_trials,omitempty"`
+	FineSyncAttempted     bool                          `json:"fine_sync_attempted"`
+	AttemptStatus         string                        `json:"attempt_status"`
 	FECStatus             string                        `json:"fec_status"`
 	FECError              string                        `json:"fec_error,omitempty"`
 	FanoCompleted         bool                          `json:"fano_completed"`
@@ -126,6 +139,10 @@ func buildWSPRDecoderReport(filename string, options wsprd.DecoderOptions) (wspr
 		MaxCandidates:     normalized.Candidates.MaxCandidates,
 		MaxFineCandidates: normalized.MaxFineCandidates,
 		MaxPasses:         normalized.MaxPasses,
+		BlockSizes:        append([]int(nil), normalized.BlockSizes...),
+		JitterOffsets:     append([]int(nil), normalized.JitterOffsets...),
+		SymbolFactor:      normalized.SymbolFactor,
+		BitMetric:         normalized.BitMetric,
 		Wideband:          normalized.Candidates.MinOffsetHz <= -150 && normalized.Candidates.MaxOffsetHz >= 150,
 		MoreCandidates:    normalized.Candidates.MoreCandidates,
 		ElapsedSeconds:    elapsed,
@@ -147,7 +164,7 @@ func buildWSPRDecoderReport(filename string, options wsprd.DecoderOptions) (wspr
 	}
 
 	for index, attempt := range result.Attempts {
-		fineWasAttempted := attempt.Status != "fine-sync-error" && attempt.Status != "fine-sync-pending"
+		fineWasAttempted := attempt.FineSyncAttempted && attempt.Status != "fine-sync-error"
 		frequencyOffset := attempt.Candidate.FrequencyOffsetHz
 		startSample := 0
 		drift := 0.0
@@ -169,15 +186,19 @@ func buildWSPRDecoderReport(filename string, options wsprd.DecoderOptions) (wspr
 				CallHash15: attempt.Message.CallHash15,
 			}
 		}
-		if attempt.Status == "decoded" && message != nil {
-			fecStatus = "unconfirmed"
-		} else if attempt.Status == "duplicate-message" {
-			fecStatus = "duplicate"
+		if message != nil {
+			// A valid payload remains a successful FEC result even when the
+			// message limit prevents it from entering the accepted-message list.
+			if attempt.Status == "duplicate-message" {
+				fecStatus = "duplicate"
+			} else {
+				fecStatus = "unconfirmed"
+			}
 		}
 		var fanoMetric *int
 		var fanoPerBit *float64
-		fanoCompleted := attempt.FanoCycles > 0
-		if fanoCompleted {
+		fanoCompleted := attempt.FanoCompleted
+		if attempt.FanoCycles > 0 {
 			metric := attempt.FanoMetric
 			perBit := float64(metric) / 81.0
 			fanoMetric = &metric
@@ -207,10 +228,24 @@ func buildWSPRDecoderReport(filename string, options wsprd.DecoderOptions) (wspr
 			FrequencyShiftHz:      frequencyOffset - attempt.Candidate.FrequencyOffsetHz,
 			DriftHz:               drift,
 			Refined:               fineWasAttempted,
-			FineSearchApplied:     fineWasAttempted,
+			FineSearchApplied:     attempt.FineSearchApplied,
 			FineSyncScore:         fineScore,
 			CoarseSyncScore:       attempt.CoarseSync,
+			CoarseStartSample:      attempt.CoarseStartSample,
+			CoarseTimeOffsetSeconds: attempt.CoarseTimeOffsetSeconds,
+			CoarseFrequencyOffsetHz: attempt.CoarseFrequencyOffsetHz,
+			CoarseDriftHz:          attempt.CoarseDriftHz,
+			CoarseValidSymbols:     attempt.CoarseValidSymbols,
 			BlockSize:             attempt.BlockSize,
+			SelectedJitterSamples: attempt.SelectedJitterSamples,
+			SoftSymbolRMS:         attempt.SoftSymbolRMS,
+			BlockTrials:           attempt.BlockTrials,
+			FineSyncAttempted:     attempt.FineSyncAttempted,
+			AttemptStatus:         attempt.Status,
+			Subtraction:           attempt.Subtraction,
+			SubtractionError:      attempt.SubtractionError,
+
+			FanoMaxProgress:       attempt.FanoMaxProgress,
 			FECStatus:             fecStatus,
 			FECError:              attempt.Error,
 			FanoCompleted:         fanoCompleted,
@@ -259,9 +294,10 @@ func writeWSPRDecoderReport(report wsprdDecoderReport, jsonOutput bool) error {
 	fmt.Printf("Decode passes:             %d (maximum %d)\n", len(report.Passes), report.MaxPasses)
 	fmt.Printf("Elapsed:                   %.3f seconds\n", report.ElapsedSeconds)
 	for _, pass := range report.Passes {
-		fmt.Printf("  Pass %d: acquired=%d coarse=%d fine=%d attempts=%d decoded=%d subtracted=%d",
-			pass.Pass+1, pass.CandidatesAcquired, pass.CoarseAboveThreshold, pass.FineSynchronized,
-			pass.DecodeAttempts, pass.Decoded, pass.Subtracted)
+		fmt.Printf("  Pass %d: drift<=%d Hz fine-drift<=%.1f Hz min-sync=%.2f acquired=%d fine-grid=%d fine=%d attempts=%d block-trials=%d fano=%d fec=%d decoded=%d subtracted=%d",
+			pass.Pass+1, pass.CoarseMaxDriftHz, pass.FineDriftRangeHz, pass.MinSyncThreshold,
+			pass.CandidatesAcquired, pass.FineGridSearches, pass.FineSynchronized,
+			pass.DecodeAttempts, pass.BlockDecodeTrials, pass.FanoDecoded, pass.FECDecoded, pass.Decoded, pass.Subtracted)
 		if pass.StopReason != "" {
 			fmt.Printf(" stop=%q", pass.StopReason)
 		}
@@ -279,6 +315,7 @@ func writeWSPRDecoderReport(report wsprdDecoderReport, jsonOutput bool) error {
 		fmt.Printf("  Candidate SNR estimate:  %.1f dB\n", item.SearchRank)
 		fmt.Printf("  Fine sync metric:        %.3f\n", item.FineSyncScore)
 		fmt.Printf("  Block demodulation:      %d symbols\n", item.BlockSize)
+		fmt.Printf("  Selected timing jitter:  %+d baseband samples\n", item.SelectedJitterSamples)
 		if item.FanoPathMetric != nil {
 			fmt.Printf("  Fano path metric:        %d\n", *item.FanoPathMetric)
 		}
