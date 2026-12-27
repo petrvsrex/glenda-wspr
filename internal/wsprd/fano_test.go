@@ -287,3 +287,26 @@ func BenchmarkWSPRDFanoDecode(b *testing.B) {
 		}
 	}
 }
+
+func TestParity32MatchesReference(t *testing.T) {
+	values := []uint32{
+		0, 1, 2, 3,
+		0xffffffff, 0x80000000, 0x7fffffff,
+		0xaaaaaaaa, 0x55555555,
+	}
+
+	rng := rand.New(rand.NewSource(1))
+	for i := 0; i < 100000; i++ {
+		values = append(values, rng.Uint32())
+	}
+
+	for _, value := range values {
+		var want byte
+		for v := value; v != 0; v >>= 1 {
+			want ^= byte(v & 1)
+		}
+		if got := parity32(value); got != want {
+			t.Fatalf("parity32(%08x) = %d, want %d", value, got, want)
+		}
+	}
+}

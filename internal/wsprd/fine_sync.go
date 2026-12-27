@@ -81,6 +81,10 @@ type FineSync struct {
 // fine frequency searches. See sync_and_demodulate() and its call sites in
 // upstream lib/wsprd/wsprd.c.
 func FindFineSync(baseband []complex64, coarse CoarseSync, options FineSyncOptions) (FineSync, error) {
+	return findFineSyncWithWorkspace(baseband, coarse, options, nil)
+}
+
+func findFineSyncWithWorkspace(baseband []complex64, coarse CoarseSync, options FineSyncOptions, oscillators []toneOscillator) (FineSync, error) {
 	if len(baseband) == 0 {
 		return FineSync{}, errors.New("fine synchronization requires baseband samples")
 	}
@@ -93,6 +97,10 @@ func FindFineSync(baseband []complex64, coarse CoarseSync, options FineSyncOptio
 	maxFrequencyRange := math.Max(options.CoarseFrequencySearchRangeHz, options.FineFrequencySearchRangeHz)
 	if math.Abs(coarse.FrequencyOffsetHz)+maxFrequencyRange >= float64(WSPR2BasebandSampleRate)/2 {
 		return FineSync{}, errors.New("fine frequency search would leave the baseband range")
+	}
+
+	if len(oscillators) < wsprdSymbolCount*4 {
+		oscillators = make([]toneOscillator, wsprdSymbolCount*4)
 	}
 
 	result := FineSync{
@@ -110,7 +118,7 @@ func FindFineSync(baseband []complex64, coarse CoarseSync, options FineSyncOptio
 
 	// First, refine time with frequency and drift held fixed (wsprd mode 0).
 	bestLag, bestSync, err := searchTimeLags(
-		baseband,
+		baseband, oscillators,
 		result.StartSample,
 		options.CoarseTimeSearchRadiusSamples,
 		options.CoarseTimeSearchStepSamples,
@@ -124,7 +132,7 @@ func FindFineSync(baseband []complex64, coarse CoarseSync, options FineSyncOptio
 
 	// Next, refine frequency at the selected time (wsprd mode 1).
 	result.FrequencyOffsetHz, result.Sync, err = searchFrequencies(
-		baseband,
+		baseband, oscillators,
 		result.StartSample,
 		result.FrequencyOffsetHz,
 		options.CoarseFrequencySearchRangeHz,
@@ -139,12 +147,12 @@ func FindFineSync(baseband []complex64, coarse CoarseSync, options FineSyncOptio
 	// trial when both improve equally. Preserve that selection order.
 	if options.DriftSearchRangeHz > 0 {
 		positiveDrift := float64(float32(float32(result.DriftHz) + float32(options.DriftSearchRangeHz)))
-		positiveScore, scoreErr := scoreAt(baseband, result.StartSample, result.FrequencyOffsetHz, positiveDrift)
+		positiveScore, scoreErr := scoreAt(baseband, oscillators, result.StartSample, result.FrequencyOffsetHz, positiveDrift)
 		if scoreErr != nil {
 			return FineSync{}, scoreErr
 		}
 		negativeDrift := float64(float32(float32(result.DriftHz) - float32(options.DriftSearchRangeHz)))
-		negativeScore, scoreErr := scoreAt(baseband, result.StartSample, result.FrequencyOffsetHz, negativeDrift)
+		negativeScore, scoreErr := scoreAt(baseband, oscillators, result.StartSample, result.FrequencyOffsetHz, negativeDrift)
 		if scoreErr != nil {
 			return FineSync{}, scoreErr
 		}
@@ -160,7 +168,7 @@ func FindFineSync(baseband []complex64, coarse CoarseSync, options FineSyncOptio
 	// The upstream fine-grid search is conditional on minsync1 (default 0.10).
 	if float32(result.Sync) > float32(options.MinSyncForFineSearch) {
 		bestLag, bestSync, err = searchTimeLags(
-			baseband,
+			baseband, oscillators,
 			result.StartSample,
 			options.FineTimeSearchRadiusSamples,
 			options.FineTimeSearchStepSamples,
@@ -173,7 +181,7 @@ func FindFineSync(baseband []complex64, coarse CoarseSync, options FineSyncOptio
 		result.StartSample, result.Sync = bestLag, bestSync
 
 		result.FrequencyOffsetHz, result.Sync, err = searchFrequencies(
-			baseband,
+			baseband, oscillators,
 			result.StartSample,
 			result.FrequencyOffsetHz,
 			options.FineFrequencySearchRangeHz,
@@ -190,8 +198,7 @@ func FindFineSync(baseband []complex64, coarse CoarseSync, options FineSyncOptio
 	return result, nil
 }
 
-func searchTimeLags(baseband []complex64, center, radius, step int, frequency, drift float64) (int, float64, error) {
-	oscillators := make([]toneOscillator, wsprdSymbolCount*4)
+func searchTimeLags(baseband []complex64, oscillators []toneOscillator, center, radius, step int, frequency, drift float64) (int, float64, error) {
 	fillToneOscillators(oscillators, frequency, drift)
 	bestLag := center
 	bestScore := -math.MaxFloat64
@@ -210,13 +217,12 @@ func searchTimeLags(baseband []complex64, center, radius, step int, frequency, d
 	return bestLag, bestScore, nil
 }
 
-func searchFrequencies(baseband []complex64, lag int, center, radius, step, drift float64) (float64, float64, error) {
+func searchFrequencies(baseband []complex64, oscillators []toneOscillator, lag int, center, radius, step, drift float64) (float64, float64, error) {
 	steps := int(math.Round(radius / step))
 	// f1, fstep and f1+ifreq*fstep are float in wsprd.
 	center32, step32 := float32(center), float32(step)
 	bestFrequency := center32
 	bestScore := float32(-math.MaxFloat32)
-	oscillators := make([]toneOscillator, wsprdSymbolCount*4)
 	for offset := -steps; offset <= steps; offset++ {
 		frequency := center32 + float32(offset)*step32
 		fillToneOscillators(oscillators, float64(frequency), drift)
@@ -234,8 +240,7 @@ func searchFrequencies(baseband []complex64, lag int, center, radius, step, drif
 	return float64(bestFrequency), float64(bestScore), nil
 }
 
-func scoreAt(baseband []complex64, lag int, frequency, drift float64) (float64, error) {
-	oscillators := make([]toneOscillator, wsprdSymbolCount*4)
+func scoreAt(baseband []complex64, oscillators []toneOscillator, lag int, frequency, drift float64) (float64, error) {
 	fillToneOscillators(oscillators, frequency, drift)
 	return syncScoreAtLag(baseband, lag, oscillators)
 }
@@ -415,6 +420,11 @@ type toneResponse struct {
 // combines the four tone correlators coherently across that block, and derives
 // one max-log soft metric per encoded data bit.
 func NoncoherentSequenceDetection(baseband []complex64, sync FineSync, options NoncoherentOptions) (DemodulatedSymbols, error) {
+	oscillators := make([]toneOscillator, wsprdSymbolCount*4)
+	return noncoherentSequenceDetection(baseband, sync, options, oscillators)
+}
+
+func noncoherentSequenceDetection(baseband []complex64, sync FineSync, options NoncoherentOptions, oscillators []toneOscillator) (DemodulatedSymbols, error) {
 	if len(baseband) == 0 {
 		return DemodulatedSymbols{}, errors.New("demodulation requires 375-Hz baseband samples")
 	}
@@ -434,7 +444,9 @@ func NoncoherentSequenceDetection(baseband []complex64, sync FineSync, options N
 		return DemodulatedSymbols{}, errors.New("fine synchronization start sample is outside supported range")
 	}
 
-	oscillators := make([]toneOscillator, wsprdSymbolCount*4)
+	if len(oscillators) != wsprdSymbolCount*4 {
+		return DemodulatedSymbols{}, errors.New("invalid tone oscillator workspace")
+	}
 	fillToneOscillators(oscillators, sync.FrequencyOffsetHz, sync.DriftHz)
 	var responses [wsprdSymbolCount][4]toneResponse
 	for symbol := 0; symbol < wsprdSymbolCount; symbol++ {
