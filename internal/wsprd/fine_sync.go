@@ -268,8 +268,15 @@ func fillToneOscillators(table []toneOscillator, frequency, drift float64) {
 	df05 := float32(float64(df) * 0.5)
 	twopidt := float32(2) * pi * dt
 
+	var previousFP float32
 	for symbol := 0; symbol < wsprdSymbolCount; symbol++ {
 		fp := float32(float64(f0) + (float64(drift0)/2.0)*(float64(symbol)-81.0)/81.0)
+		if symbol > 0 && fp == previousFP {
+			copy(table[symbol*4:(symbol+1)*4], table[(symbol-1)*4:symbol*4])
+			continue
+		}
+		previousFP = fp
+
 		deltas := [4]float32{
 			twopidt * (fp - df15),
 			twopidt * (fp - df05),
@@ -302,23 +309,49 @@ func syncScoreAtLag(baseband []complex64, lag int, oscillators []toneOscillator)
 	syncBits := wspr.SyncSequence()
 	var signedEnergy, totalAmplitude float32
 	for symbol := 0; symbol < wsprdSymbolCount; symbol++ {
-		var powers [4]float32
-		for tone := 0; tone < 4; tone++ {
-			osc := &oscillators[symbol*4+tone]
-			var re, im float32
-			for sample := 0; sample < wsprdSymbolSamples; sample++ {
-				index := lag + symbol*wsprdSymbolSamples + sample
-				if index <= 0 || index >= len(baseband) {
-					continue
-				}
-				x := baseband[index]
-				c, s := osc.cos[sample], osc.sin[sample]
-				re += real(x)*c + imag(x)*s
-				im += imag(x)*c - real(x)*s
+		osc0 := &oscillators[symbol*4+0]
+		osc1 := &oscillators[symbol*4+1]
+		osc2 := &oscillators[symbol*4+2]
+		osc3 := &oscillators[symbol*4+3]
+
+		var re0, im0 float32
+		var re1, im1 float32
+		var re2, im2 float32
+		var re3, im3 float32
+
+		symbolStart := lag + symbol*wsprdSymbolSamples
+		for sample := 0; sample < wsprdSymbolSamples; sample++ {
+			index := symbolStart + sample
+			if index <= 0 || index >= len(baseband) {
+				continue
 			}
-			power := re*re + im*im
-			powers[tone] = float32(math.Sqrt(float64(power)))
+
+			x := baseband[index]
+			xr, xi := real(x), imag(x)
+
+			c, s := osc0.cos[sample], osc0.sin[sample]
+			re0 += xr*c + xi*s
+			im0 += xi*c - xr*s
+
+			c, s = osc1.cos[sample], osc1.sin[sample]
+			re1 += xr*c + xi*s
+			im1 += xi*c - xr*s
+
+			c, s = osc2.cos[sample], osc2.sin[sample]
+			re2 += xr*c + xi*s
+			im2 += xi*c - xr*s
+
+			c, s = osc3.cos[sample], osc3.sin[sample]
+			re3 += xr*c + xi*s
+			im3 += xi*c - xr*s
 		}
+
+		var powers [4]float32
+		powers[0] = float32(math.Sqrt(float64(re0*re0 + im0*im0)))
+		powers[1] = float32(math.Sqrt(float64(re1*re1 + im1*im1)))
+		powers[2] = float32(math.Sqrt(float64(re2*re2 + im2*im2)))
+		powers[3] = float32(math.Sqrt(float64(re3*re3 + im3*im3)))
+
 		contrast := (powers[1] + powers[3]) - (powers[0] + powers[2])
 		if syncBits[symbol] == 1 {
 			signedEnergy += contrast
@@ -425,6 +458,14 @@ func NoncoherentSequenceDetection(baseband []complex64, sync FineSync, options N
 }
 
 func noncoherentSequenceDetection(baseband []complex64, sync FineSync, options NoncoherentOptions, oscillators []toneOscillator) (DemodulatedSymbols, error) {
+	return noncoherentSequenceDetectionWithWorkspace(baseband, sync, options, oscillators, true)
+}
+
+func noncoherentSequenceDetectionPrepared(baseband []complex64, sync FineSync, options NoncoherentOptions, oscillators []toneOscillator) (DemodulatedSymbols, error) {
+	return noncoherentSequenceDetectionWithWorkspace(baseband, sync, options, oscillators, false)
+}
+
+func noncoherentSequenceDetectionWithWorkspace(baseband []complex64, sync FineSync, options NoncoherentOptions, oscillators []toneOscillator, prepareOscillators bool) (DemodulatedSymbols, error) {
 	if len(baseband) == 0 {
 		return DemodulatedSymbols{}, errors.New("demodulation requires 375-Hz baseband samples")
 	}
@@ -447,7 +488,9 @@ func noncoherentSequenceDetection(baseband []complex64, sync FineSync, options N
 	if len(oscillators) != wsprdSymbolCount*4 {
 		return DemodulatedSymbols{}, errors.New("invalid tone oscillator workspace")
 	}
-	fillToneOscillators(oscillators, sync.FrequencyOffsetHz, sync.DriftHz)
+	if prepareOscillators {
+		fillToneOscillators(oscillators, sync.FrequencyOffsetHz, sync.DriftHz)
+	}
 	var responses [wsprdSymbolCount][4]toneResponse
 	for symbol := 0; symbol < wsprdSymbolCount; symbol++ {
 		for tone := 0; tone < 4; tone++ {

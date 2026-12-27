@@ -24,6 +24,71 @@ func TestDefaultFineSyncOptionsUsesEightSampleTimingStep(t *testing.T) {
 	}
 }
 
+func TestFillToneOscillatorsMatchesUncachedReference(t *testing.T) {
+	cases := []struct {
+		name      string
+		frequency float64
+		drift     float64
+	}{
+		{name: "zero-drift", frequency: 7.32421875, drift: 0},
+		{name: "very-small-drift", frequency: 7.32421875, drift: 0.00001},
+		{name: "positive-drift", frequency: 7.32421875, drift: 0.5},
+		{name: "negative-drift", frequency: -13.18359375, drift: -1.5},
+	}
+
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			got := make([]toneOscillator, wsprdSymbolCount*4)
+			want := make([]toneOscillator, wsprdSymbolCount*4)
+
+			fillToneOscillators(got, test.frequency, test.drift)
+			fillToneOscillatorsUncachedReference(want, test.frequency, test.drift)
+
+			for index := range got {
+				if got[index] != want[index] {
+					t.Fatalf("oscillator entry %d differs from uncached reference", index)
+				}
+			}
+		})
+	}
+}
+
+func fillToneOscillatorsUncachedReference(table []toneOscillator, frequency, drift float64) {
+	f0 := float32(frequency)
+	drift0 := float32(drift)
+	pi := float32(math.Pi)
+	dt := float32(1.0 / float64(WSPR2BasebandSampleRate))
+	df := float32(float64(WSPR2BasebandSampleRate) / float64(wsprdSymbolSamples))
+	df15 := float32(float64(df) * 1.5)
+	df05 := float32(float64(df) * 0.5)
+	twopidt := float32(2) * pi * dt
+
+	for symbol := 0; symbol < wsprdSymbolCount; symbol++ {
+		fp := float32(float64(f0) + (float64(drift0)/2.0)*(float64(symbol)-81.0)/81.0)
+		deltas := [4]float32{
+			twopidt * (fp - df15),
+			twopidt * (fp - df05),
+			twopidt * (fp + df05),
+			twopidt * (fp + df15),
+		}
+		for tone, delta := range deltas {
+			entry := &table[symbol*4+tone]
+			cdelta := float32(math.Cos(float64(delta)))
+			sdelta := float32(math.Sin(float64(delta)))
+			c, s := float32(1), float32(0)
+			for sample := 0; sample < wsprdSymbolSamples; sample++ {
+				entry.cos[sample] = c
+				entry.sin[sample] = s
+				nextC := c*cdelta - s*sdelta
+				nextS := c*sdelta + s*cdelta
+				c, s = nextC, nextS
+			}
+			entry.endCos = c
+			entry.endSin = s
+		}
+	}
+}
+
 func TestFindFineSyncRefinesTimingFrequencyAndDrift(t *testing.T) {
 	symbols, err := wspr.EncodeType1("K1ABC", "FN42", 37)
 	if err != nil {
