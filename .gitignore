@@ -8,6 +8,9 @@ wspr_wisdom.dat
 .DS_Store
 benchmark.json
 /dist/
+/tmp/
 __pycache__/
 *.py[cod]
 /benchmark*.json
+
+/testwavs/

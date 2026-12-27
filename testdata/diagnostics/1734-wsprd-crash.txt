@@ -1,0 +1,25 @@
+(lldb) target create "../wsjtx-wsprd-diag/build-wsprd-diag/wsprd"
+Current executable set to '/Volumes/SANDISK/wsjtx-wsprd-diag/build-wsprd-diag/wsprd' (x86_64).
+(lldb) settings set -- target.run-args  "-a" "testdata/wsprd-default" "testwavs/170821_1734.wav"
+(lldb) run
+dyld[45115]: Library not loaded: @executable_path/../Frameworks/libfftw3f.3.dylib
+  Referenced from: <12E539DF-4E0A-3EFA-8C33-B916557C917E> /Volumes/SANDISK/wsjtx-wsprd-diag/build-wsprd-diag/wsprd
+  Reason: tried: '/Volumes/SANDISK/wsjtx-wsprd-diag/Frameworks/libfftw3f.3.dylib' (no such file)
+Process 45115 stopped
+* thread #1, stop reason = signal SIGABRT
+    frame #0: 0x00007ff8169f1a1a dyld`__abort_with_payload + 10
+dyld`__abort_with_payload:
+->  0x7ff8169f1a1a <+10>: jae    0x7ff8169f1a24            ; <+20>
+    0x7ff8169f1a1c <+12>: movq   %rax, %rdi
+    0x7ff8169f1a1f <+15>: jmp    0x7ff8169900b7            ; cerror_nocancel
+    0x7ff8169f1a24 <+20>: retq   
+Target 0: (wsprd) stopped.
+Process 45115 launched: '/Volumes/SANDISK/wsjtx-wsprd-diag/build-wsprd-diag/wsprd' (x86_64)
+error: No auto repeat.
+^C
+error: No auto repeat.
+^C
+error: No auto repeat.
+error: No auto repeat.
+error: No auto repeat.
+^C
