@@ -77,6 +77,18 @@
       "problemMatcher": []
     },
     {
+      "label": "Glenda-WSPR: Build Linux ARMv6 (Raspberry Pi Zero)",
+      "type": "process",
+      "command": "go",
+      "args": ["build", "-o", "dist/glenda-wspr-linux-armv6", "./cmd/glenda-wspr"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "GOOS": "linux", "GOARCH": "arm", "GOARM": "6" }
+      },
+      "dependsOn": ["Glenda-WSPR: Prepare dist"],
+      "problemMatcher": []
+    },
+    {
       "label": "Glenda-WSPR: Build Linux amd64",
       "type": "process",
       "command": "go",
@@ -161,11 +173,27 @@
       "problemMatcher": []
     },
     {
+      "label": "Glenda-WSPR: Cross-build primary targets",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "Glenda-WSPR: Build Linux ARMv6 (Raspberry Pi Zero)",
+        "Glenda-WSPR: Build Plan 9 386",
+        "Glenda-WSPR: Build Plan 9 amd64"
+      ],
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
       "label": "Glenda-WSPR: Cross-build all",
       "dependsOrder": "sequence",
       "dependsOn": [
         "Glenda-WSPR: Build macOS arm64",
         "Glenda-WSPR: Build macOS amd64",
+        "Glenda-WSPR: Build Linux ARMv6 (Raspberry Pi Zero)",
         "Glenda-WSPR: Build Linux amd64",
         "Glenda-WSPR: Build FreeBSD amd64",
         "Glenda-WSPR: Build FreeBSD 386",
