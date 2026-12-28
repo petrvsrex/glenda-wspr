@@ -57,19 +57,6 @@ func downconvertWithFFT(samples []int16, sampleRate, inputFFTSize, outputSize in
 		return nil, errors.New("channel centre frequency must be inside the positive Nyquist range")
 	}
 
-	forwardPlan, err := newMixedFFTPlan(inputFFTSize)
-	if err != nil {
-		return nil, fmt.Errorf("create input FFT plan: %w", err)
-	}
-	input := make([]complex64, inputFFTSize)
-	for i, sample := range samples {
-		input[i] = complex(float32(sample)/32768.0, 0)
-	}
-	transformed, err := forwardPlan.transform(input, false)
-	if err != nil {
-		return nil, fmt.Errorf("forward FFT: %w", err)
-	}
-
 	binWidth := float64(sampleRate) / float64(inputFFTSize)
 	centerBin := int(centerHz/binWidth + 0.5)
 	halfBand := outputSize / 2
@@ -77,16 +64,20 @@ func downconvertWithFFT(samples []int16, sampleRate, inputFFTSize, outputSize in
 		return nil, errors.New("requested channel does not fit inside the positive FFT spectrum")
 	}
 
-	// Keep the positive-frequency bins around the audio carrier and wrap them
-	// into ordinary FFT order: DC first, positive baseband frequencies next,
-	// then negative baseband frequencies. This mirrors wsprd.c's i0/j logic.
-	channel := make([]complex64, outputSize)
-	for i := 0; i < outputSize; i++ {
-		j := centerBin + i
-		if i > halfBand {
-			j -= outputSize
-		}
-		channel[i] = transformed[j]
+	// The input is real PCM. Use a real-to-complex transform and reconstruct
+	// only the selected channel bins, already in wsprd's wrapped FFT order.
+	forwardPlan, err := newRealFFTPlan(inputFFTSize)
+	if err != nil {
+		return nil, fmt.Errorf("create input real FFT plan: %w", err)
+	}
+	channel, err := forwardPlan.transformChannel(
+		samples,
+		float32(1.0/32768.0),
+		centerBin,
+		outputSize,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("forward real FFT: %w", err)
 	}
 
 	inversePlan, err := newMixedFFTPlan(outputSize)
