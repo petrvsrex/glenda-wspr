@@ -29,6 +29,17 @@ class BenchmarkParserTests(unittest.TestCase):
         self.assertEqual(records[1]["locator"], "")
         self.assertEqual(records[2]["locator"], "FK52UD")
 
+    def test_parse_fano_cycle_limit(self):
+        self.assertEqual(MODULE.parse_fano_cycle_limit("10000"), 10000)
+        self.assertEqual(MODULE.parse_fano_cycle_limit("2000"), 2000)
+        with self.assertRaises(Exception):
+            MODULE.parse_fano_cycle_limit("0")
+        maximum = ((2 ** 32 - 1) - 2) // 81
+        with self.assertRaises(Exception):
+            MODULE.parse_fano_cycle_limit(str(maximum + 1))
+        with self.assertRaises(Exception):
+            MODULE.parse_fano_cycle_limit("not-a-number")
+
     def test_parse_candidate_limits(self):
         self.assertEqual(MODULE.parse_candidate_limits("8, 16,24"), [8, 16, 24])
         with self.assertRaises(Exception):
@@ -148,6 +159,7 @@ class BenchmarkParserTests(unittest.TestCase):
                 "max_candidates": 200,
                 "max_fine_candidates": 200,
                 "max_passes": 3,
+                "fano_max_cycles_per_bit": 10000,
                 "wideband": True,
                 "more_candidates": False,
                 "block_sizes": [1, 2, 3],
@@ -210,6 +222,7 @@ class BenchmarkParserTests(unittest.TestCase):
         self.assertEqual(run["totals"]["pass_totals"][0]["fano_decoded"], 2)
         self.assertEqual(run["totals"]["pass_totals"][0]["fec_decoded"], 1)
         self.assertEqual(run["totals"]["decoder_configurations"][0]["max_fine_candidates"], 200)
+        self.assertEqual(run["totals"]["decoder_configurations"][0]["fano_max_cycles_per_bit"], 10000)
         self.assertEqual(run["totals"]["decoder_configurations"][0]["jitter_offsets"], [0, -8, 8, -16, 16])
 
 
@@ -315,6 +328,7 @@ class BenchmarkParserTests(unittest.TestCase):
         fake_report = {
             "candidate_count": 7,
             "refined_candidates": 3,
+            "fano_max_cycles_per_bit": 2000,
             "candidates": [
                 {
                     "index": 1,
@@ -343,8 +357,10 @@ class BenchmarkParserTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             fake_binary = root / "fake-glenda"
+            args_path = root / "args.json"
             fake_binary.write_text(
-                "#!/usr/bin/env python3\nimport json\nprint(json.dumps(" + repr(fake_report) + "))\n"
+                "#!/usr/bin/env python3\nimport json,sys\nprint(json.dumps(" + repr(fake_report) + "))\n"
+                + "open(" + repr(str(args_path)) + ", 'w').write(json.dumps(sys.argv))\n"
             )
             fake_binary.chmod(0o755)
             wav_path = root / "sample.wav"
@@ -365,9 +381,13 @@ class BenchmarkParserTests(unittest.TestCase):
             }]
             result = MODULE.run_one(
                 fake_binary, wav_path, reference, 5.0, 24, "wsprd",
-                independent_reference,
+                independent_reference, 2000,
             )
+            command_args = json.loads(args_path.read_text())
 
+        self.assertIn("-wsprd-fano-max-cycles-per-bit", command_args)
+        self.assertIn("2000", command_args)
+        self.assertEqual(result["decoder_config"]["fano_max_cycles_per_bit"], 2000)
         self.assertEqual(result["decoder"], "wsprd")
         self.assertEqual(result["candidate_count"], 7)
         self.assertEqual(result["refined_candidates"], 3)
