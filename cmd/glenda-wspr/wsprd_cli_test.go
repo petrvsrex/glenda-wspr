@@ -133,6 +133,81 @@ func TestBuildWSPRDecoderReportFromEncodedWAV(t *testing.T) {
 	}
 }
 
+func TestRunDecodeDefaultsToWSPRDecoder(t *testing.T) {
+	word, err := wspr.PackType1("PD2K", "JO21", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := modulate(wspr.EncodeWord(word), defaultCenterToneHz, defaultAmplitude)
+	samples := make([]int16, 2*sampleRate+len(payload))
+	copy(samples[2*sampleRate:], payload)
+
+	filename := filepath.Join(t.TempDir(), "default-wsprd.wav")
+	file, err := os.Create(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wav.WritePCM16(file, sampleRate, samples); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	outputFile, err := os.Create(filepath.Join(t.TempDir(), "default-wsprd.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalStdout := os.Stdout
+	os.Stdout = outputFile
+	runErr := func() error {
+		defer func() { os.Stdout = originalStdout }()
+		return runDecode([]string{
+			"-input", filename,
+			"-json",
+			"-wsprd-candidates", "100",
+			"-wsprd-max-fine-candidates", "40",
+			"-wsprd-passes", "1",
+		})
+	}()
+	if closeErr := outputFile.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if runErr != nil {
+		t.Fatalf("runDecode with default decoder: %v", runErr)
+	}
+
+	encoded, err := os.ReadFile(outputFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report wsprdDecoderReport
+	if err := json.Unmarshal(encoded, &report); err != nil {
+		t.Fatalf("decode default report JSON: %v\n%s", err, encoded)
+	}
+	if report.Decoder != "wsprd" {
+		t.Fatalf("default decoder = %q, want wsprd", report.Decoder)
+	}
+	if report.DecodedCount != 1 {
+		t.Fatalf("default wsprd decoder reported %d messages; want 1", report.DecodedCount)
+	}
+
+	found := false
+	for _, candidate := range report.Candidates {
+		if candidate.Message != nil &&
+			candidate.Message.Callsign == "PD2K" &&
+			candidate.Message.Locator == "JO21" &&
+			candidate.Message.PowerDBm == 10 {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("default wsprd decoder did not recover PD2K JO21 10: %+v", report.Candidates)
+	}
+}
+
 func TestRunDecodeCompareEmitsCombinedJSON(t *testing.T) {
 	word, err := wspr.PackType1("PD2K", "JO21", 10)
 	if err != nil {

@@ -75,16 +75,16 @@ Use "glenda-wspr encode -help" or "glenda-wspr decode -help" for command options
 }
 
 // runDecode selects the native wsprd receive chain, the previous experimental
-// decoder, or both for a side-by-side comparison. The legacy implementation
-// remains the default until real-recording benchmark parity is established.
+// decoder, or both for a side-by-side comparison. The native decoder is the
+// default; legacy remains available explicitly for diagnostics.
 func runDecode(args []string) error {
 	fs := flag.NewFlagSet("decode", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	input := fs.String("input", "", "input WAV file (mono PCM16, 12000 Hz)")
-	decoder := fs.String("decoder", "legacy", "decoder implementation: legacy, wsprd, or compare (default legacy during validation)")
+	decoder := fs.String("decoder", "wsprd", "decoder implementation: wsprd (default), legacy, or compare")
 	tone := fs.Float64("tone", defaultCenterToneHz, "centre audio frequency in Hz (default 1500; used without -search)")
 	offset := fs.Float64("offset", 0, "seconds from start of WAV to first WSPR symbol (default 0; used without -search)")
-	search := fs.Bool("search", false, "scan the complete WAV for WSPR candidates")
+	search := fs.Bool("search", false, "scan the complete WAV for WSPR candidates (legacy decoder only)")
 	minFrequency := fs.Float64("min-frequency", 1300, "minimum centre audio frequency for -search (Hz)")
 	maxFrequency := fs.Float64("max-frequency", 1700, "maximum centre audio frequency for -search (Hz)")
 	timeStep := fs.Int("time-step-ms", 100, "coarse timing-search step for -search (milliseconds)")
@@ -109,8 +109,8 @@ func runDecode(args []string) error {
   glenda-wspr decode -input FILE -decoder legacy -search [legacy search options]
 
 Decoder selection:
-  wsprd     Native Go port of the WSJT-X receive chain; searches the recording automatically.
-  legacy    Previous experimental decoder; default during real-recording validation.
+  wsprd     Native Go port of the WSJT-X receive chain; default, searches automatically.
+  legacy    Previous experimental decoder; select explicitly for diagnostics.
   compare   Run legacy search and native wsprd on the same WAV; -json emits one combined report.
 
 Options:
@@ -141,7 +141,7 @@ Options:
 			return errors.New("the native wsprd decoder searches the complete recording; -offset is only supported by the legacy decoder")
 		}
 		if *search && *decoder == "wsprd" {
-			return errors.New("the native wsprd decoder searches automatically; omit -search")
+			return errors.New("the native wsprd decoder searches automatically; use -decoder legacy to use -search")
 		}
 	}
 
