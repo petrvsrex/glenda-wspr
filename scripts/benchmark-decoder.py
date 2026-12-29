@@ -561,6 +561,9 @@ def main(argv=None):
     parser.add_argument("--output", help="optional path for a machine-readable JSON summary")
     args = parser.parse_args(argv)
 
+    if args.decoder == "legacy" and args.fano_max_cycles_per_bit != 10000:
+        parser.error("--fano-max-cycles-per-bit applies only to the native wsprd decoder")
+
     if args.max_candidates is not None:
         if args.max_candidates < 1 or args.max_candidates > 200:
             parser.error("--max-candidates must be between 1 and 200")
