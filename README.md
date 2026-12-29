@@ -151,7 +151,9 @@ drift and sync settings, Fano diagnostics, and elapsed time.
 For a new representative measurement, use the full 66-file WAV corpus and its
 precomputed WSJT-X reference logs with the native decoder. Candidate limits
 refer to the fine-sync shortlist per pass, not the 200-entry spectral
-acquisition pool:
+acquisition pool. To compare Fano budgets, pass for example
+`--fano-max-cycles-per-bit 2000` to `scripts/benchmark-decoder.py`; the
+benchmark summary records the selected limit:
 
 ```sh
 WSPR_BENCH_DECODER=wsprd WSPR_BENCH_CANDIDATE_LIMITS=200 \
