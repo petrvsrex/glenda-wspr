@@ -25,7 +25,8 @@ type wsprdDecoderReport struct {
 	ChannelCenterHz   float64                 `json:"channel_center_hz"`
 	MaxCandidates     int                     `json:"max_candidates"`
 	MaxFineCandidates int                     `json:"max_fine_candidates"`
-	MaxPasses         int                     `json:"max_passes"`
+	MaxPasses          int                     `json:"max_passes"`
+	FanoMaxCyclesPerBit uint32                  `json:"fano_max_cycles_per_bit"`
 	BlockSizes        []int                   `json:"block_sizes"`
 	JitterOffsets     []int                   `json:"jitter_offsets"`
 	SymbolFactor      float64                 `json:"symbol_factor"`
@@ -89,7 +90,7 @@ type decoderComparisonReport struct {
 	WSPR    wsprdDecoderReport `json:"wsprd"`
 }
 
-func makeWSPRDecoderOptions(maxCandidates, maxFineCandidates, maxPasses int, wideband, moreCandidates bool) (wsprd.DecoderOptions, error) {
+func makeWSPRDecoderOptions(maxCandidates, maxFineCandidates, maxPasses int, wideband, moreCandidates bool, maxFanoCyclesPerBit uint) (wsprd.DecoderOptions, error) {
 	if maxCandidates < 1 || maxCandidates > wsprd.WSPR2MaximumAcquisitionCandidates {
 		return wsprd.DecoderOptions{}, fmt.Errorf("-wsprd-candidates must be between 1 and %d", wsprd.WSPR2MaximumAcquisitionCandidates)
 	}
@@ -98,6 +99,10 @@ func makeWSPRDecoderOptions(maxCandidates, maxFineCandidates, maxPasses int, wid
 	}
 	if maxPasses < 1 || maxPasses > 5 {
 		return wsprd.DecoderOptions{}, errors.New("-wsprd-passes must be between 1 and 5")
+	}
+	maxAllowedFanoCycles := uint((^uint32(0) - 2) / 81)
+	if maxFanoCyclesPerBit == 0 || maxFanoCyclesPerBit > maxAllowedFanoCycles {
+		return wsprd.DecoderOptions{}, fmt.Errorf("-wsprd-fano-max-cycles-per-bit must be between 1 and %d", maxAllowedFanoCycles)
 	}
 
 	options := wsprd.DefaultDecoderOptions()
@@ -108,6 +113,7 @@ func makeWSPRDecoderOptions(maxCandidates, maxFineCandidates, maxPasses int, wid
 	options.Candidates.MoreCandidates = moreCandidates
 	options.MaxFineCandidates = maxFineCandidates
 	options.MaxPasses = maxPasses
+	options.Fano.MaxCyclesPerBit = uint32(maxFanoCyclesPerBit)
 	return options, nil
 }
 
@@ -138,7 +144,8 @@ func buildWSPRDecoderReport(filename string, options wsprd.DecoderOptions) (wspr
 		ChannelCenterHz:   wsprd.WSPR2AudioCenterHz,
 		MaxCandidates:     normalized.Candidates.MaxCandidates,
 		MaxFineCandidates: normalized.MaxFineCandidates,
-		MaxPasses:         normalized.MaxPasses,
+		MaxPasses:          normalized.MaxPasses,
+		FanoMaxCyclesPerBit: normalized.Fano.MaxCyclesPerBit,
 		BlockSizes:        append([]int(nil), normalized.BlockSizes...),
 		JitterOffsets:     append([]int(nil), normalized.JitterOffsets...),
 		SymbolFactor:      normalized.SymbolFactor,
@@ -292,6 +299,7 @@ func writeWSPRDecoderReport(report wsprdDecoderReport, jsonOutput bool) error {
 	fmt.Printf("Acquisition candidates:    %d (limit %d)\n", report.CandidateCount, report.MaxCandidates)
 	fmt.Printf("Fine-sync evaluations:     %d (limit %d per pass)\n", report.RefinedCandidates, report.MaxFineCandidates)
 	fmt.Printf("Decode passes:             %d (maximum %d)\n", len(report.Passes), report.MaxPasses)
+	fmt.Printf("Fano cycle limit:          %d per input bit (maximum %d iterations)\n", report.FanoMaxCyclesPerBit, uint64(report.FanoMaxCyclesPerBit)*81)
 	fmt.Printf("Elapsed:                   %.3f seconds\n", report.ElapsedSeconds)
 	for _, pass := range report.Passes {
 		fmt.Printf("  Pass %d: drift<=%d Hz fine-drift<=%.1f Hz min-sync=%.2f acquired=%d fine-grid=%d fine=%d attempts=%d block-trials=%d fano=%d fec=%d decoded=%d subtracted=%d",

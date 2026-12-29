@@ -138,7 +138,11 @@ For a faster, less-sensitive run, add `-wsprd-max-fine-candidates 24`.
 Use `-wsprd-wideband` for the wider +/-150 Hz acquisition range,
 `-wsprd-more-candidates` for the additional every-third-bin candidate search
 used by the upstream `wsprd -d` option, and `-wsprd-quick` to disable timing
-jitter for a faster, less-sensitive diagnostic run. Do not use quick mode for
+jitter for a faster, less-sensitive diagnostic run. The Fano decoder budget can
+be changed with `-wsprd-fano-max-cycles-per-bit` (default `10000` iterations
+per input bit). Lower values can shorten difficult or unsuccessful decode
+attempts, but may also stop weak-signal decodes before they complete. The
+default preserves the existing wsprd-compatible limit. Do not use quick mode for
 the representative benchmark. Decoded messages are marked UNCONFIRMED until
 matched against an independent reference log or another receiver. The JSON
 report includes every acquired candidate and block/jitter trial, pass-specific
@@ -147,7 +151,9 @@ drift and sync settings, Fano diagnostics, and elapsed time.
 For a new representative measurement, use the full 66-file WAV corpus and its
 precomputed WSJT-X reference logs with the native decoder. Candidate limits
 refer to the fine-sync shortlist per pass, not the 200-entry spectral
-acquisition pool:
+acquisition pool. To compare Fano budgets, pass for example
+`--fano-max-cycles-per-bit 2000` to `scripts/benchmark-decoder.py`; the
+benchmark summary records the selected limit:
 
 ```sh
 WSPR_BENCH_DECODER=wsprd WSPR_BENCH_CANDIDATE_LIMITS=200 \

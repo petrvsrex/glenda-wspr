@@ -103,6 +103,7 @@ func runDecode(args []string) error {
 	wsprdWideband := fs.Bool("wsprd-wideband", false, "use the wider +/-150 Hz native wsprd acquisition range")
 	wsprdMoreCandidates := fs.Bool("wsprd-more-candidates", false, "enable wsprd's additional every-third-bin candidate acquisition")
 	wsprdQuick := fs.Bool("wsprd-quick", false, "disable wsprd's timing-jitter search (quick mode; lower sensitivity)")
+	wsprdFanoMaxCycles := fs.Uint("wsprd-fano-max-cycles-per-bit", 10000, "maximum Fano decoder iterations per input bit (default 10000; lower values can reduce sensitivity)")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), `Usage:
   glenda-wspr decode -input FILE [-decoder wsprd|legacy|compare] [-json]
@@ -146,7 +147,7 @@ Options:
 	}
 
 	if *decoder == "wsprd" {
-		options, err := makeWSPRDecoderOptions(*wsprdCandidates, *wsprdFineCandidates, *wsprdPasses, *wsprdWideband, *wsprdMoreCandidates)
+		options, err := makeWSPRDecoderOptions(*wsprdCandidates, *wsprdFineCandidates, *wsprdPasses, *wsprdWideband, *wsprdMoreCandidates, *wsprdFanoMaxCycles)
 		if err != nil {
 			return err
 		}
@@ -180,7 +181,7 @@ Options:
 		if err != nil {
 			return err
 		}
-		wsprdOptions, err := makeWSPRDecoderOptions(*wsprdCandidates, *wsprdFineCandidates, *wsprdPasses, *wsprdWideband, *wsprdMoreCandidates)
+		wsprdOptions, err := makeWSPRDecoderOptions(*wsprdCandidates, *wsprdFineCandidates, *wsprdPasses, *wsprdWideband, *wsprdMoreCandidates, *wsprdFanoMaxCycles)
 		if err != nil {
 			return err
 		}

@@ -13,12 +13,15 @@ import (
 )
 
 func TestMakeWSPRDecoderOptions(t *testing.T) {
-	options, err := makeWSPRDecoderOptions(160, 32, 2, true, true)
+	options, err := makeWSPRDecoderOptions(160, 32, 2, true, true, 2500)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if options.Candidates.MaxCandidates != 160 || options.MaxFineCandidates != 32 || options.MaxPasses != 2 {
 		t.Fatalf("unexpected decoder limits: %+v", options)
+	}
+	if options.Fano.MaxCyclesPerBit != 2500 {
+		t.Fatalf("Fano max cycles per bit = %d, want 2500", options.Fano.MaxCyclesPerBit)
 	}
 	if options.Candidates.MinOffsetHz != -150 || options.Candidates.MaxOffsetHz != 150 || !options.Candidates.MoreCandidates {
 		t.Fatalf("wideband/more-candidates options not applied: %+v", options.Candidates)
@@ -33,9 +36,23 @@ func TestMakeWSPRDecoderOptions(t *testing.T) {
 		{24, 24, 0},
 		{24, 24, 6},
 	} {
-		if _, err := makeWSPRDecoderOptions(tc.candidates, tc.fine, tc.passes, false, false); err == nil {
+		if _, err := makeWSPRDecoderOptions(tc.candidates, tc.fine, tc.passes, false, false, 10000); err == nil {
 			t.Errorf("makeWSPRDecoderOptions(%d,%d,%d) accepted invalid limits", tc.candidates, tc.fine, tc.passes)
 		}
+	}
+	if _, err := makeWSPRDecoderOptions(24, 24, 1, false, false, 0); err == nil {
+		t.Fatal("zero Fano cycle limit was accepted")
+	}
+	maxAllowedFanoCycles := uint((^uint32(0) - 2) / 81)
+	if _, err := makeWSPRDecoderOptions(24, 24, 1, false, false, maxAllowedFanoCycles+1); err == nil {
+		t.Fatal("Fano cycle limit above the safe maximum was accepted")
+	}
+	defaults, err := makeWSPRDecoderOptions(200, 200, 3, false, false, 10000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaults.Fano.MaxCyclesPerBit != 10000 {
+		t.Fatalf("default Fano max cycles per bit = %d, want 10000", defaults.Fano.MaxCyclesPerBit)
 	}
 }
 
@@ -72,6 +89,9 @@ func TestBuildWSPRDecoderReportFromEncodedWAV(t *testing.T) {
 	}
 	if report.Decoder != "wsprd" || report.AudioSampleRate != sampleRate {
 		t.Fatalf("unexpected report metadata: %+v", report)
+	}
+	if report.FanoMaxCyclesPerBit != 10000 {
+		t.Fatalf("reported Fano max cycles per bit = %d, want 10000", report.FanoMaxCyclesPerBit)
 	}
 	if len(report.BlockSizes) != 3 || report.BlockSizes[0] != 1 ||
 		report.BlockSizes[1] != 2 || report.BlockSizes[2] != 3 {
@@ -189,6 +209,9 @@ func TestRunDecodeDefaultsToWSPRDecoder(t *testing.T) {
 	if report.Decoder != "wsprd" {
 		t.Fatalf("default decoder = %q, want wsprd", report.Decoder)
 	}
+	if report.FanoMaxCyclesPerBit != 10000 {
+		t.Fatalf("default Fano max cycles per bit = %d, want 10000", report.FanoMaxCyclesPerBit)
+	}
 	if report.DecodedCount != 1 {
 		t.Fatalf("default wsprd decoder reported %d messages; want 1", report.DecodedCount)
 	}
@@ -246,6 +269,7 @@ func TestRunDecodeCompareEmitsCombinedJSON(t *testing.T) {
 		"-wsprd-candidates", "100",
 		"-wsprd-max-fine-candidates", "24",
 		"-wsprd-passes", "1",
+		"-wsprd-fano-max-cycles-per-bit", "2000",
 	})
 	os.Stdout = originalStdout
 	if closeErr := outputFile.Close(); closeErr != nil {
@@ -267,5 +291,8 @@ func TestRunDecodeCompareEmitsCombinedJSON(t *testing.T) {
 	}
 	if report.WSPR.DecodedCount != 1 {
 		t.Fatalf("native decoder reported %d messages; want 1: %+v", report.WSPR.DecodedCount, report.WSPR.Candidates)
+	}
+	if report.WSPR.FanoMaxCyclesPerBit != 2000 {
+		t.Fatalf("configured Fano max cycles per bit = %d, want 2000", report.WSPR.FanoMaxCyclesPerBit)
 	}
 }

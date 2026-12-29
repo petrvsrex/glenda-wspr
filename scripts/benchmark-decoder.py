@@ -237,6 +237,7 @@ def run_one(
     max_candidates,
     decoder="wsprd",
     independent_reference_records=None,
+    fano_max_cycles_per_bit=10000,
 ):
     if decoder == "legacy":
         command = [
@@ -247,6 +248,7 @@ def run_one(
         command = [
             str(glenda_binary), "decode", "-input", str(wav_path), "-decoder", "wsprd",
             "-json", "-wsprd-wideband", "-wsprd-max-fine-candidates", str(max_candidates),
+            "-wsprd-fano-max-cycles-per-bit", str(fano_max_cycles_per_bit),
         ]
     else:
         raise ValueError("unsupported benchmark decoder: {}".format(decoder))
@@ -345,6 +347,7 @@ def run_one(
             "max_candidates": report.get("max_candidates"),
             "max_fine_candidates": report.get("max_fine_candidates"),
             "max_passes": report.get("max_passes"),
+            "fano_max_cycles_per_bit": report.get("fano_max_cycles_per_bit"),
             "wideband": report.get("wideband"),
             "more_candidates": report.get("more_candidates"),
             "block_sizes": report.get("block_sizes"),
@@ -365,6 +368,17 @@ def run_one(
             "time_offsets_tried": report.get("time_offsets_tried"),
         },
     }
+
+
+def parse_fano_cycle_limit(value):
+    try:
+        limit = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("Fano cycle limit must be an integer")
+    maximum = ((2 ** 32 - 1) - 2) // 81
+    if limit < 1 or limit > maximum:
+        raise argparse.ArgumentTypeError("Fano cycle limit must be between 1 and {}".format(maximum))
+    return limit
 
 
 def parse_candidate_limits(value):
@@ -529,6 +543,10 @@ def main(argv=None):
     parser.add_argument("--dial-mhz", type=float, default=14.0956, help="wsprd dial frequency in MHz")
     parser.add_argument("--frequency-tolerance-hz", type=float, default=5.0, help="allowed audio-frequency difference")
     parser.add_argument(
+        "--fano-max-cycles-per-bit", type=parse_fano_cycle_limit, default=10000,
+        help="maximum native Fano decoder iterations per input bit (default: 10000)",
+    )
+    parser.add_argument(
         "--decoder", choices=("legacy", "wsprd", "both"), default="wsprd",
         help="decoder to benchmark; for wsprd the candidate limits control the fine-sync shortlist",
     )
@@ -542,6 +560,9 @@ def main(argv=None):
     )
     parser.add_argument("--output", help="optional path for a machine-readable JSON summary")
     args = parser.parse_args(argv)
+
+    if args.decoder == "legacy" and args.fano_max_cycles_per_bit != 10000:
+        parser.error("--fano-max-cycles-per-bit applies only to the native wsprd decoder")
 
     if args.max_candidates is not None:
         if args.max_candidates < 1 or args.max_candidates > 200:
@@ -601,6 +622,7 @@ def main(argv=None):
                     glenda_binary, wav_path, reference_records,
                     args.frequency_tolerance_hz, max_candidates, decoder_name,
                     independent_reference_records,
+                    args.fano_max_cycles_per_bit,
                 )
                 results.append(result)
                 print(
@@ -637,6 +659,7 @@ def main(argv=None):
             str(independent_reference_dir) if independent_reference_dir is not None else None
         ),
         "candidate_limits": candidate_limits,
+        "fano_max_cycles_per_bit": args.fano_max_cycles_per_bit,
         "decoders": decoder_runs,
     }
     if len(decoder_names) == 1:
