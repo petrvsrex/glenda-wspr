@@ -345,6 +345,7 @@ def run_one(
             "max_candidates": report.get("max_candidates"),
             "max_fine_candidates": report.get("max_fine_candidates"),
             "max_passes": report.get("max_passes"),
+            "fano_max_cycles_per_bit": report.get("fano_max_cycles_per_bit"),
             "wideband": report.get("wideband"),
             "more_candidates": report.get("more_candidates"),
             "block_sizes": report.get("block_sizes"),
