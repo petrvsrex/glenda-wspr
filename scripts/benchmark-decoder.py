@@ -235,7 +235,7 @@ def run_one(
     reference_records,
     frequency_tolerance_hz,
     max_candidates,
-    decoder="legacy",
+    decoder="wsprd",
     independent_reference_records=None,
 ):
     if decoder == "legacy":
@@ -381,7 +381,7 @@ def parse_candidate_limits(value):
     return limits
 
 
-def summarize_run(max_candidates, results, skipped, decoder="legacy"):
+def summarize_run(max_candidates, results, skipped, decoder="wsprd"):
     totals = {
         "files_processed": len(results),
         "files_skipped": len(skipped),
@@ -529,7 +529,7 @@ def main(argv=None):
     parser.add_argument("--dial-mhz", type=float, default=14.0956, help="wsprd dial frequency in MHz")
     parser.add_argument("--frequency-tolerance-hz", type=float, default=5.0, help="allowed audio-frequency difference")
     parser.add_argument(
-        "--decoder", choices=("legacy", "wsprd", "both"), default="legacy",
+        "--decoder", choices=("legacy", "wsprd", "both"), default="wsprd",
         help="decoder to benchmark; for wsprd the candidate limits control the fine-sync shortlist",
     )
     parser.add_argument(

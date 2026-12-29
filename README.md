@@ -1,6 +1,6 @@
 # glenda-wspr
 
-A small, terminal-first WSPR encoder and experimental receive-chain prototype written in pure Go.
+A small, terminal-first WSPR encoder and decoder written in pure Go.
 
 The encoder supports WSPR message Types 1, 2 and 3 and writes mono PCM WAV
 files. It has no third-party Go dependencies and does not use CGO. The code is
@@ -35,7 +35,7 @@ interleaving, synchronisation and 4-FSK modulation pipeline.
 - [x] Noncoherent block demodulation and Fano decoding
 - [x] Coherent signal subtraction and iterative multi-pass decoding
 - [x] CLI selection and side-by-side JSON comparison of legacy and native decoders
-- [ ] Validate native-decoder detection performance on the 66-recording corpus
+- [x] Validate native wsprd decoder against the 66-recording WSJT-X reference corpus (869/895 reference messages; 97.1%)
 - [ ] Live audio, CAT and PTT
 
 This is an early development version. Validate generated WAV files with
@@ -92,16 +92,19 @@ acquisition, coarse and fine synchronization, soft demodulation, Fano decoding,
 and up to three passes with coherent signal subtraction:
 
 ```sh
-./glenda-wspr decode -input testwavs/170821_1642.wav -decoder wsprd
+./glenda-wspr decode -input testwavs/170821_1642.wav
 ```
 
 The native decoder accepts mono, signed PCM16 WAV at 12,000 samples/second. It
-searches the WSPR-2 channel centred at 1500 Hz. It is not yet the default
-because its detection performance still needs to be measured against the
-66-recording WSJT-X reference set.
+searches the WSPR-2 channel centred at 1500 Hz and is the default decoder.
+Against the 66-recording WSJT-X reference corpus, it matched 869 of 895
+reference messages (97.1%); 26 reference messages were missed. It also
+produced 21 additional valid payloads absent from the reference logs. Those
+additional payloads have not been independently classified as false positives.
 
-The previous experimental decoder remains available as `legacy`. It retains
-both the aligned one-window mode and the earlier full-recording search:
+The previous experimental decoder remains available as `legacy` for
+diagnostics. Select it explicitly; it retains both the aligned one-window
+mode and the earlier full-recording search:
 
 ```sh
 ./glenda-wspr decode -input beacon.wav -decoder legacy
@@ -257,17 +260,19 @@ WAV file and your station configuration before using it on air.
 
 ## Decoder validation and benchmark
 
-The native `wsprd` port is still under validation. The synthetic Go tests
-cover its implemented stages, but the main quality gate is the 66-recording
-corpus compared with precomputed WSJT-X logs. For a representative full-run
-measurement use `WSPR_BENCH_DECODER=wsprd` and
-`WSPR_BENCH_CANDIDATE_LIMITS=24`; omit the latter to compare limits 8, 16 and
-24. These values control the fine-synchronization shortlist, not the 200-entry
-spectral acquisition capacity. The benchmark JSON records candidate
-classifications, every block/jitter trial, pass statistics, reference matches,
-misses, unmatched payloads and elapsed time. Unmatched valid payloads are not
-automatically treated as false positives.
+The native `wsprd` decoder is the default implementation. Its detection
+performance was measured against the 66-recording corpus and precomputed
+WSJT-X reference logs: 869 of 895 reference messages matched (97.1%), with
+26 missed reference messages and 21 additional valid payloads not present in
+the reference logs. Unmatched valid payloads are not automatically treated as
+false positives.
 
-The legacy decoder remains the default CLI implementation until these
-real-recording measurements justify changing the default. Use `-decoder
-wsprd` to exercise the new receive chain explicitly.
+To repeat the full-corpus measurement, run
+`WSPR_BENCH_DECODER=wsprd` and
+`WSPR_BENCH_CANDIDATE_LIMITS=200`. The latter controls the fine-synchronization
+shortlist, not the 200-entry spectral acquisition capacity. For a
+sensitivity/cost curve, use candidate limits 8, 16 and 24. The benchmark JSON
+records candidate classifications, block/jitter trials, pass statistics,
+reference matches, misses, unmatched payloads and elapsed time. Use
+`WSPR_BENCH_DECODER=legacy` or `both` only when explicitly comparing the
+previous experimental decoder.
