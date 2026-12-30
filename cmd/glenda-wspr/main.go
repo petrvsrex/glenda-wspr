@@ -38,6 +38,8 @@ func main() {
 		err = runEncode(os.Args[2:])
 	case "decode":
 		err = runDecode(os.Args[2:])
+	case "inspect":
+		err = runInspect(os.Args[2:])
 	case "version", "-version", "--version":
 		fmt.Println("glenda-wspr", version)
 		return
@@ -63,14 +65,16 @@ Usage:
   glenda-wspr encode -call CALL -power DBM [-type auto|1|2|3] [-grid GRID] [-output FILE]
   glenda-wspr decode -input FILE [-decoder wsprd|legacy|compare] [-json]
   glenda-wspr decode -input FILE -decoder legacy -search [legacy search options]
+  glenda-wspr inspect -input FILE [-json]
   glenda-wspr version
 
 Commands:
   encode    Encode a WSPR Type 1, Type 2 or Type 3 message to a mono PCM WAV file
   decode    Decode a WSPR WAV using the native wsprd port or legacy comparison decoder
+  inspect   Measure audio levels in a supported mono PCM16 WAV file
   version   Print version information
 
-Use "glenda-wspr encode -help" or "glenda-wspr decode -help" for command options.
+Use "glenda-wspr encode -help", "glenda-wspr decode -help" or "glenda-wspr inspect -help" for command options.
 `, version)
 }
 
