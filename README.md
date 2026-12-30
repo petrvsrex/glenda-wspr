@@ -20,6 +20,7 @@ interleaving, synchronisation and 4-FSK modulation pipeline.
 - [x] Continuous-phase 4-FSK modulation
 - [x] Mono signed PCM16 WAV output
 - [x] RIFF/WAVE PCM16 mono reader (initial supported subset)
+- [x] Incremental PCM16 audio-level metrics (peak, RMS, DC offset and full-scale sample ratio)
 - [x] Symbol-synchronous 4-FSK hard-decision demodulation
 - [x] WSPR synchronisation-bit match score
 - [x] Coarse automatic timing search over complete WAV recordings
@@ -85,6 +86,22 @@ Generate a Type 3 transmission with a six-character locator:
 ```sh
 ./glenda-wspr encode -call PJ4/K1ABC -grid FK52UD -power 37 -output type3.wav
 ```
+
+Inspect the levels of a mono signed PCM16 WAV recording. This command accepts
+any sample rate supported by the WAV reader; unlike the WSPR decoder, it does
+not require 12,000 samples/second:
+
+```sh
+./glenda-wspr inspect -input recording.wav
+./glenda-wspr inspect -input recording.wav -json
+```
+
+Peak and RMS are reported in dBFS. The JSON metrics also include their linear
+full-scale amplitudes, the signed DC offset in full-scale units, and the ratio
+of samples exactly at either PCM16 endpoint. That ratio detects digital
+full-scale hits; it is not a measure of analogue distortion. The incremental
+meter accepts successive sample blocks, so the same implementation can be
+used later for live audio input.
 
 The native Go port of the WSJT-X `wsprd` receive chain can decode a complete
 mono PCM16 recording automatically. It performs channelization, spectrum
