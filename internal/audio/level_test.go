@@ -17,7 +17,6 @@ func TestLevelScoreTargetAndRange(t *testing.T) {
 		{name: "12 dB above target", rmsDBFS: -12, wantScore: 75},
 		{name: "24 dB above target", rmsDBFS: 0, wantScore: 100},
 		{name: "well below range", rmsDBFS: -80, wantScore: 0},
-		{name: "above range", rmsDBFS: 6, wantScore: 100},
 	}
 
 	for _, test := range cases {
@@ -37,6 +36,13 @@ func TestLevelScoreUsesConfigurableTarget(t *testing.T) {
 	}
 	if got := LevelScore(rmsFS, -24); got != 38 {
 		t.Fatalf("score relative to default target = %d, want 38", got)
+	}
+}
+
+func TestLevelScoreClampsAtUpperBoundForLowerTarget(t *testing.T) {
+	// Full-scale RMS is 24 dB above a -24 dBFS target and must clamp at 100.
+	if got := LevelScore(1, -48); got != 100 {
+		t.Fatalf("score at upper bound = %d, want 100", got)
 	}
 }
 
