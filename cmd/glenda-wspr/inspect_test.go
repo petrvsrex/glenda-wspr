@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/petrvsrex/glenda-wspr/internal/audio"
 	"github.com/petrvsrex/glenda-wspr/internal/wav"
 )
 
@@ -27,7 +28,8 @@ func TestBuildAudioDiagnosticsReport(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	report, err := buildAudioDiagnosticsReport(filename)
+	const target = -24.0
+	report, err := buildAudioDiagnosticsReport(filename, target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,6 +48,15 @@ func TestBuildAudioDiagnosticsReport(t *testing.T) {
 	if report.Metrics.ClipRatio != 0.4 {
 		t.Errorf("clip ratio = %.12f, want 0.4", report.Metrics.ClipRatio)
 	}
+	if report.TargetRMSDBFS != target {
+		t.Errorf("target RMS = %.1f dBFS, want %.1f", report.TargetRMSDBFS, target)
+	}
+	if want := audio.LevelScore(report.Metrics.RMS, target); report.LevelScore != want {
+		t.Errorf("level score = %d, want %d", report.LevelScore, want)
+	}
+	if want := audio.LevelStatus(report.LevelScore); report.LevelStatus != want {
+		t.Errorf("level status = %q, want %q", report.LevelStatus, want)
+	}
 }
 
 func TestWriteAudioDiagnosticsReportText(t *testing.T) {
@@ -56,6 +67,9 @@ func TestWriteAudioDiagnosticsReportText(t *testing.T) {
 		BitsPerSample:   16,
 		SampleRate:      12000,
 		DurationSeconds: 1.5,
+		LevelScore:      50,
+		LevelStatus:     "near target",
+		TargetRMSDBFS:   -24,
 	}
 	var output bytes.Buffer
 	if err := writeAudioDiagnosticsReport(&output, report, false); err != nil {
@@ -66,6 +80,11 @@ func TestWriteAudioDiagnosticsReportText(t *testing.T) {
 		"mono PCM16",
 		"12000 Hz",
 		"1.500 s",
+		"50/100",
+		"[==========#----------]",
+		"near target",
+		"0 too quiet | 50 target | 100 too loud",
+		"-24.0 dBFS",
 		"-Inf dBFS",
 		"samples at PCM full scale",
 	} {
@@ -77,10 +96,13 @@ func TestWriteAudioDiagnosticsReportText(t *testing.T) {
 
 func TestWriteAudioDiagnosticsReportJSON(t *testing.T) {
 	report := audioDiagnosticsReport{
-		Input:      "recording.wav",
-		Format:     "PCM",
-		Channels:   1,
-		SampleRate: 12000,
+		Input:         "recording.wav",
+		Format:        "PCM",
+		Channels:      1,
+		SampleRate:    12000,
+		LevelScore:    50,
+		LevelStatus:   "near target",
+		TargetRMSDBFS: -24,
 	}
 	var output bytes.Buffer
 	if err := writeAudioDiagnosticsReport(&output, report, true); err != nil {
@@ -90,7 +112,8 @@ func TestWriteAudioDiagnosticsReportJSON(t *testing.T) {
 	if err := json.Unmarshal(output.Bytes(), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if decoded.Input != report.Input || decoded.SampleRate != report.SampleRate {
+	if decoded.Input != report.Input || decoded.SampleRate != report.SampleRate ||
+		decoded.LevelScore != 50 || decoded.TargetRMSDBFS != -24 || decoded.LevelStatus != "near target" {
 		t.Fatalf("decoded JSON report = %+v, want %+v", decoded, report)
 	}
 }
@@ -104,5 +127,31 @@ func TestFormatDBFS(t *testing.T) {
 	}
 	if got := formatDBFS(0.5); got != "-6.02 dBFS" {
 		t.Errorf("formatDBFS(0.5) = %q, want -6.02 dBFS", got)
+	}
+}
+
+func TestFormatLevelBar(t *testing.T) {
+	cases := []struct {
+		score int
+		want  string
+	}{
+		{score: 0, want: "[#---------|----------]"},
+		{score: 50, want: "[==========#----------]"},
+		{score: 100, want: "[==========|=========#]"},
+		{score: -10, want: "[#---------|----------]"},
+		{score: 110, want: "[==========|=========#]"},
+	}
+	for _, test := range cases {
+		if got := formatLevelBar(test.score); got != test.want {
+			t.Errorf("formatLevelBar(%d) = %q, want %q", test.score, got, test.want)
+		}
+	}
+}
+
+func TestRunInspectRejectsInvalidTarget(t *testing.T) {
+	for _, target := range []string{"0", "1", "NaN", "+Inf"} {
+		if err := runInspect([]string{"-input", "unused.wav", "-target-rms-dbfs", target}); err == nil {
+			t.Errorf("runInspect accepted invalid target %q", target)
+		}
 	}
 }
