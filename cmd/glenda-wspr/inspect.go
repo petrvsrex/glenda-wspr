@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"strings"
 
 	"github.com/petrvsrex/glenda-wspr/internal/audio"
 	"github.com/petrvsrex/glenda-wspr/internal/wav"
@@ -20,6 +21,9 @@ type audioDiagnosticsReport struct {
 	BitsPerSample   int           `json:"bits_per_sample"`
 	SampleRate      uint32        `json:"sample_rate_hz"`
 	DurationSeconds float64       `json:"duration_seconds"`
+	LevelScore      int           `json:"level_score"`
+	LevelStatus     string        `json:"level_status"`
+	TargetRMSDBFS   float64       `json:"target_rms_dbfs"`
 	Metrics         audio.Metrics `json:"metrics"`
 }
 
@@ -28,9 +32,10 @@ func runInspect(args []string) error {
 	fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	input := fs.String("input", "", "input WAV file (mono signed PCM16; any sample rate)")
+	targetRMSDBFS := fs.Float64("target-rms-dbfs", audio.DefaultTargetRMSDBFS, "reference RMS level in dBFS (default -24; score 50 means on target)")
 	jsonOutput := fs.Bool("json", false, "emit machine-readable JSON")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage:\n  glenda-wspr inspect -input FILE [-json]\n\nOptions:\n")
+		fmt.Fprintf(fs.Output(), "Usage:\n  glenda-wspr inspect -input FILE [-target-rms-dbfs DBFS] [-json]\n\nOptions:\n")
 		fs.PrintDefaults()
 	}
 
@@ -46,15 +51,18 @@ func runInspect(args []string) error {
 	if *input == "" {
 		return errors.New("-input is required; see -help")
 	}
+	if math.IsNaN(*targetRMSDBFS) || math.IsInf(*targetRMSDBFS, 0) || *targetRMSDBFS >= 0 {
+		return errors.New("-target-rms-dbfs must be a finite value below 0")
+	}
 
-	report, err := buildAudioDiagnosticsReport(*input)
+	report, err := buildAudioDiagnosticsReport(*input, *targetRMSDBFS)
 	if err != nil {
 		return err
 	}
 	return writeAudioDiagnosticsReport(os.Stdout, report, *jsonOutput)
 }
 
-func buildAudioDiagnosticsReport(filename string) (audioDiagnosticsReport, error) {
+func buildAudioDiagnosticsReport(filename string, targetRMSDBFS float64) (audioDiagnosticsReport, error) {
 	file, err := os.Open(filename)
 	if err != nil {
 		return audioDiagnosticsReport{}, fmt.Errorf("open %q: %w", filename, err)
@@ -71,6 +79,8 @@ func buildAudioDiagnosticsReport(filename string) (audioDiagnosticsReport, error
 
 	var meter audio.Meter
 	meter.Process(samples)
+	metrics := meter.Snapshot()
+	score := audio.LevelScore(metrics.RMS, targetRMSDBFS)
 
 	return audioDiagnosticsReport{
 		Input:           filename,
@@ -79,7 +89,10 @@ func buildAudioDiagnosticsReport(filename string) (audioDiagnosticsReport, error
 		BitsPerSample:   16,
 		SampleRate:      sampleRate,
 		DurationSeconds: float64(len(samples)) / float64(sampleRate),
-		Metrics:         meter.Snapshot(),
+		LevelScore:      score,
+		LevelStatus:     audio.LevelStatus(score),
+		TargetRMSDBFS:   targetRMSDBFS,
+		Metrics:         metrics,
 	}, nil
 }
 
@@ -108,6 +121,15 @@ func writeAudioDiagnosticsReport(w io.Writer, report audioDiagnosticsReport, jso
 	if _, err := fmt.Fprintf(w, "Samples:        %d\n", report.Metrics.SampleCount); err != nil {
 		return err
 	}
+	if _, err := fmt.Fprintf(w, "Input level:    %3d/100 %s (%s)\n", report.LevelScore, formatLevelBar(report.LevelScore), report.LevelStatus); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "Scale:          0 too quiet | 50 target | 100 too loud\n"); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "Target RMS:     %+.1f dBFS\n", report.TargetRMSDBFS); err != nil {
+		return err
+	}
 	if _, err := fmt.Fprintf(w, "Peak:           %s\n", formatDBFS(report.Metrics.Peak)); err != nil {
 		return err
 	}
@@ -126,4 +148,34 @@ func formatDBFS(amplitude float64) string {
 		return "-Inf dBFS"
 	}
 	return fmt.Sprintf("%.2f dBFS", 20*math.Log10(amplitude))
+}
+
+// formatLevelBar renders a compact ASCII scale with a marker at the
+// current score and a reference tick at the target (50).
+func formatLevelBar(score int) string {
+	const width = 20
+	if score < 0 {
+		score = 0
+	}
+	if score > 100 {
+		score = 100
+	}
+	position := int(math.Round(float64(score) * width / 100))
+	var bar strings.Builder
+	bar.Grow(width + 3)
+	bar.WriteByte('[')
+	for index := 0; index <= width; index++ {
+		switch {
+		case index == position:
+			bar.WriteByte('#')
+		case index == width/2:
+			bar.WriteByte('|')
+		case index < position:
+			bar.WriteByte('=')
+		default:
+			bar.WriteByte('-')
+		}
+	}
+	bar.WriteByte(']')
+	return bar.String()
 }
