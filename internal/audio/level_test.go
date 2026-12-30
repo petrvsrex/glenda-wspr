@@ -40,7 +40,7 @@ func TestLevelScoreUsesConfigurableTarget(t *testing.T) {
 }
 
 func TestLevelScoreClampsAtUpperBoundForLowerTarget(t *testing.T) {
-	// Full-scale RMS is 24 dB above a -24 dBFS target and must clamp at 100.
+	// Full-scale RMS is 48 dB above this -48 dBFS target and must clamp at 100.
 	if got := LevelScore(1, -48); got != 100 {
 		t.Fatalf("score at upper bound = %d, want 100", got)
 	}
