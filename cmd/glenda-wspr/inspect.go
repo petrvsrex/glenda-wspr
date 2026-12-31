@@ -68,19 +68,28 @@ func buildAudioDiagnosticsReport(filename string, targetRMSDBFS float64) (audioD
 		return audioDiagnosticsReport{}, fmt.Errorf("open %q: %w", filename, err)
 	}
 
-	sampleRate, samples, readErr := wav.ReadPCM16(file)
-	closeErr := file.Close()
+	source, readErr := wav.NewPCM16Reader(file)
 	if readErr != nil {
+		_ = file.Close()
 		return audioDiagnosticsReport{}, fmt.Errorf("read %q: %w", filename, readErr)
+	}
+
+	var meter audio.Meter
+	sampleCount, processErr := audio.ProcessPCM16(source, audio.DefaultPCM16BlockSize, func(block []int16) error {
+		meter.Process(block)
+		return nil
+	})
+	closeErr := file.Close()
+	if processErr != nil {
+		return audioDiagnosticsReport{}, fmt.Errorf("read %q: %w", filename, processErr)
 	}
 	if closeErr != nil {
 		return audioDiagnosticsReport{}, fmt.Errorf("close %q: %w", filename, closeErr)
 	}
 
-	var meter audio.Meter
-	meter.Process(samples)
 	metrics := meter.Snapshot()
 	score := audio.LevelScore(metrics.RMS, targetRMSDBFS)
+	sampleRate := source.SampleRate()
 
 	return audioDiagnosticsReport{
 		Input:           filename,
@@ -88,7 +97,7 @@ func buildAudioDiagnosticsReport(filename string, targetRMSDBFS float64) (audioD
 		Channels:        1,
 		BitsPerSample:   16,
 		SampleRate:      sampleRate,
-		DurationSeconds: float64(len(samples)) / float64(sampleRate),
+		DurationSeconds: float64(sampleCount) / float64(sampleRate),
 		LevelScore:      score,
 		LevelStatus:     audio.LevelStatus(score),
 		TargetRMSDBFS:   targetRMSDBFS,

@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +9,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/petrvsrex/glenda-wspr/internal/wav"
 	"github.com/petrvsrex/glenda-wspr/internal/wsprd"
 )
 
@@ -119,11 +117,7 @@ func makeWSPRDecoderOptions(maxCandidates, maxFineCandidates, maxPasses int, wid
 
 func buildWSPRDecoderReport(filename string, options wsprd.DecoderOptions) (wsprdDecoderReport, error) {
 	started := time.Now()
-	data, err := os.ReadFile(filename)
-	if err != nil {
-		return wsprdDecoderReport{}, fmt.Errorf("read %q: %w", filename, err)
-	}
-	wavRate, wavSamples, err := readWSPRDuration(data)
+	wavRate, wavSamples, err := readPCM16WAVFile(filename)
 	if err != nil {
 		return wsprdDecoderReport{}, err
 	}
@@ -270,15 +264,6 @@ func buildWSPRDecoderReport(filename string, options wsprd.DecoderOptions) (wspr
 		report.Candidates = append(report.Candidates, candidate)
 	}
 	return report, nil
-}
-
-func readWSPRDuration(data []byte) (int, []int16, error) {
-	reader := bytes.NewReader(data)
-	rate, samples, err := wav.ReadPCM16(reader)
-	if err != nil {
-		return 0, nil, fmt.Errorf("read WSPR WAV metadata: %w", err)
-	}
-	return int(rate), samples, nil
 }
 
 func finiteCLI(value float64) bool {

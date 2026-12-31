@@ -324,17 +324,9 @@ func runSearchWAV(filename string, opts dsp.SearchOptions, jsonOutput bool) erro
 }
 
 func buildLegacySearchReport(filename string, opts dsp.SearchOptions) (searchReport, error) {
-	file, err := os.Open(filename)
+	inputSampleRate, samples, err := readPCM16WAVFile(filename)
 	if err != nil {
-		return searchReport{}, fmt.Errorf("open %q: %w", filename, err)
-	}
-	inputSampleRate, samples, readErr := wav.ReadPCM16(file)
-	closeErr := file.Close()
-	if readErr != nil {
-		return searchReport{}, readErr
-	}
-	if closeErr != nil {
-		return searchReport{}, fmt.Errorf("close %q: %w", filename, closeErr)
+		return searchReport{}, err
 	}
 	if inputSampleRate != sampleRate {
 		return searchReport{}, fmt.Errorf("unsupported WAV sample rate %d Hz: decoder currently requires %d Hz", inputSampleRate, sampleRate)
@@ -573,17 +565,9 @@ func decodeWAV(filename string, centerHz, offsetSeconds float64) (decodeResult, 
 	if math.IsNaN(offsetSeconds) || math.IsInf(offsetSeconds, 0) || offsetSeconds < 0 {
 		return decodeResult{}, errors.New("-offset must be a finite, non-negative number of seconds")
 	}
-	file, err := os.Open(filename)
+	inputSampleRate, samples, err := readPCM16WAVFile(filename)
 	if err != nil {
-		return decodeResult{}, fmt.Errorf("open %q: %w", filename, err)
-	}
-	inputSampleRate, samples, readErr := wav.ReadPCM16(file)
-	closeErr := file.Close()
-	if readErr != nil {
-		return decodeResult{}, readErr
-	}
-	if closeErr != nil {
-		return decodeResult{}, fmt.Errorf("close %q: %w", filename, closeErr)
+		return decodeResult{}, err
 	}
 	if inputSampleRate != sampleRate {
 		return decodeResult{}, fmt.Errorf("unsupported WAV sample rate %d Hz: decoder currently requires %d Hz", inputSampleRate, sampleRate)

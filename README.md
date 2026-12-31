@@ -21,6 +21,8 @@ interleaving, synchronisation and 4-FSK modulation pipeline.
 - [x] Mono signed PCM16 WAV output
 - [x] RIFF/WAVE PCM16 mono reader (initial supported subset)
 - [x] Incremental PCM16 audio-level metrics and configurable 0..100 input-level score
+- [x] Common block-oriented mono PCM16 source interface
+- [x] Streaming RIFF/WAVE PCM16 reader
 - [x] Symbol-synchronous 4-FSK hard-decision demodulation
 - [x] WSPR synchronisation-bit match score
 - [x] Coarse automatic timing search over complete WAV recordings
@@ -109,9 +111,16 @@ Peak and RMS are also reported in dBFS. The JSON report includes the score,
 target, status, linear full-scale amplitudes, signed DC offset in full-scale
 units, and the ratio of samples exactly at either PCM16 endpoint. That ratio
 detects digital full-scale hits; it is not a measure of analogue distortion.
-The incremental meter and level-score function can both be reused with live
-audio blocks later. The score measures input level only, not SNR or WSPR
-decoding quality.
+Audio input is represented by a small `audio.PCM16Source` interface that
+supplies mono signed PCM16 samples in blocks. The WAV implementation scans the
+RIFF chunks and reads the data chunk incrementally; `inspect` measures levels
+without loading the complete recording into memory. The existing decoder
+algorithms still operate on complete sample slices, so the CLI currently
+collects blocks into a bounded in-memory recording at that compatibility
+boundary. A future live-audio source can implement the same interface without
+changing the meter or the source-processing loop.
+
+The score measures input level only, not SNR or WSPR decoding quality.
 
 The native Go port of the WSJT-X `wsprd` receive chain can decode a complete
 mono PCM16 recording automatically. It performs channelization, spectrum
